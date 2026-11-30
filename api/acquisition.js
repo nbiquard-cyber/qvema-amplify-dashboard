@@ -152,6 +152,25 @@ const P5_META = {
   accountNames: P3_META.accountNames,
 };
 
+// ---------- PROMO 6 — préparée sur le modèle de la P5. Tout est réglable dans Vercel, sans toucher au code :
+//  · P6_WEBI_VIEW   vue Airtable des opt-ins (défaut « Inscrits Webi 6 ») ; tant qu'elle n'existe pas, repli sur
+//                   les opt-ins créés depuis P6_OPTIN_SINCE (défaut 2026-11-26, lendemain du webi P5).
+//  · P6_META_MATCH  nom des campagnes Meta P6 (texte ou /regex/). Dépense Meta DÉSACTIVÉE tant qu'il n'est pas défini :
+//                   les campagnes « Décembre 2026 » restent comptées en P5 (aucun double-comptage).
+//  · P6_META_SINCE, P6_META_INCLUDE_IDS, P6_META_ALIASES, P6_OPEN_TEXT.
+//  · P6_WEBI_DATE   date du webi (JJ/MM/AAAA) : active le bloc « Présence au webinaire » (tags AC Webi_*_JJ/MM/AA).
+//  · P6_RDV_SINCE   date ISO d'ouverture des RDV Calendly P6 : active le bloc RDV P6 et arrête celui de la P5 à cette date.
+const P6_OPTIN_SINCE = process.env.P6_OPTIN_SINCE || "2026-11-26";
+const P6_META = {
+  liveDate: process.env.P6_WEBI_DATE || "à venir",
+  match: envRe(process.env.P6_META_MATCH, "Promo 6"),
+  matchLabel: process.env.P6_META_MATCH || "(non défini)",
+  includeIds: (process.env.P6_META_INCLUDE_IDS || "").split(",").map((s) => s.trim()).filter(Boolean),
+  rtgMatch: /RTG|retarget|remarketing/i,
+  aliases: envJson(process.env.P6_META_ALIASES),
+  accountNames: P3_META.accountNames,
+};
+
 async function airtableAll(table, fields, filterByFormula, view) {
   const out = [];
   let offset = null;
@@ -321,7 +340,10 @@ async function buildPromoLive(cfg) {
   const META = cfg.meta;
   const OPTIN_FIELDS = ["Email", "Created", "UTM Source", "UTM Medium", "UTM Campaign", "UTM Content", "First Name", "Last name", "Phone"];
   const since = cfg.since, until = todayParis();
-  const optinsP = airtableAll(T.optin, OPTIN_FIELDS, null, cfg.webiView).catch(() => []);
+  // Vue absente (ex. promo pas encore lancée) : repli sur une formule (cfg.webiFallback) si fournie, sinon aucun inscrit.
+  const optinsP = airtableAll(T.optin, OPTIN_FIELDS, null, cfg.webiView)
+    .catch(() => (cfg.webiFallback ? airtableAll(T.optin, OPTIN_FIELDS, cfg.webiFallback) : []))
+    .catch(() => []);
   // Dépense Meta en parallèle des 2 appels Airtable ; null si désactivée pour cette promo (fallback = funnel seul).
   const metaP = cfg.metaEnabled
     ? fetchCampaignSpend({ token: CONFIG.metaToken, accounts: CONFIG.metaAccounts, since, until, apiVersion: CONFIG.apiVersion })
@@ -535,7 +557,7 @@ async function buildPromoLive(cfg) {
     if (dropped.length) notes.push("Hors périmètre " + cfg.promoLabel + " (" + perim + "), dépense ignorée : " + dropped.join(", ") + ".");
   }
   return {
-    fenetre, liveDate: META.liveDate, spend,
+    promoLabel: cfg.promoLabel, fenetre, liveDate: META.liveDate, spend,
     inscrits, channels: channelList,
     byDay: days.map((d) => ({ d, ch: byDayMap[d] })),
     // Campagnes : dépense Meta live (périmètre P3) + inscrits via UTM ; spend null = UTM non rattaché (colonnes Dépense/CPL vides).
@@ -603,11 +625,30 @@ function buildPromo5() {
   });
 }
 
+// PROMO 6 : même chemin que la P5. Clients {Promo} = 'PROMO 6' (ou libellé « WEBI … » via P6_PROMO_ALIAS).
+const P6_ALIAS = (process.env.P6_PROMO_ALIAS || "").trim();
+const P6_FILTER = P6_ALIAS ? `OR(TRIM(UPPER({Promo})) = 'PROMO 6', TRIM({Promo}) = '${P6_ALIAS.replace(/'/g, "\\'")}')` : `TRIM(UPPER({Promo})) = 'PROMO 6'`;
+function buildPromo6() {
+  const view = process.env.P6_WEBI_VIEW || "Inscrits Webi 6";
+  return buildPromoLive({
+    promoLabel: "PROMO 6",
+    promoFilter: P6_FILTER,
+    webiView: view,
+    webiLabel: view,
+    webiFallback: `IS_AFTER({Created}, DATEADD('${P6_OPTIN_SINCE}', -1, 'days'))`,
+    openText: process.env.P6_OPEN_TEXT || "opt-ins depuis le " + P6_OPTIN_SINCE.split("-").reverse().join("/"),
+    since: process.env.P6_META_SINCE || P6_OPTIN_SINCE,
+    meta: P6_META,
+    metaEnabled: !!CONFIG.metaToken && !!process.env.P6_META_MATCH,
+    metaOffNote: CONFIG.metaToken ? "Dépense Meta P6 non branchée : définir P6_META_MATCH (nom des campagnes P6) dans Vercel" : "Dépense Meta non branchée (META_ACCESS_TOKEN manquant)",
+  });
+}
+
 // ---------- Présence au webinaire (tags ActiveCampaign posés par WebinarJam) — PROMO 5 uniquement ----------
 // LIVE si AC_API_URL (ex. https://<compte>.api-us1.com) + AC_API_KEY sont définis dans Vercel ;
 // sinon dernier relevé connu (SNAPSHOT, lu via le connecteur ActiveCampaign).
 const WEBI5_AC = {
-  date: "25/11/2026",
+  date: "25/11/2026", search: "25/11/26",
   tags: { inscrits: "Webi_Inscrit_25/11/26", live: "Webi_Attend_Live_25/11/26", absents: "Webi_Missed_Live_25/11/26",
           replay: "Webi_Attend_Replay_25/11/26", partisTot: "Webi_Left_Early_25/11/26", clients: "Client_Bootcamp_Webi_25/11/26" },
   snapshot: { at: "2026-11-25T22:35:00+01:00", inscrits: 1723, live: 773, absents: 473, replay: 0, partisTot: 107, clients: 12 },
@@ -616,7 +657,7 @@ async function fetchWebiPresence(cfg) {
   const url = (process.env.AC_API_URL || "").replace(/\/+$/, ""), key = process.env.AC_API_KEY || "";
   if (!url || !key) return { source: "snapshot", at: cfg.snapshot.at, ...cfg.snapshot };
   try {
-    const r = await fetch(url + "/api/3/tags?search=" + encodeURIComponent("25/11/26") + "&limit=100", { headers: { "Api-Token": key } });
+    const r = await fetch(url + "/api/3/tags?search=" + encodeURIComponent(cfg.search) + "&limit=100", { headers: { "Api-Token": key } });
     if (!r.ok) throw new Error("ActiveCampaign HTTP " + r.status);
     const j = await r.json();
     const byName = {}; for (const t of j.tags || []) byName[t.tag] = Number(t.subscriber_count) || 0;
@@ -628,17 +669,30 @@ async function fetchWebiPresence(cfg) {
   }
 }
 
+// PROMO 6 : actif seulement quand P6_WEBI_DATE (JJ/MM/AAAA) est défini ; tags WebinarJam au même format que la P5.
+const P6_WD = (process.env.P6_WEBI_DATE || "").trim();
+const P6_WS = /^\d{2}\/\d{2}\/\d{4}$/.test(P6_WD) ? P6_WD.slice(0, 6) + P6_WD.slice(8) : null; // 27/01/2027 -> 27/01/27
+const WEBI6_AC = P6_WS ? {
+  date: P6_WD, search: P6_WS,
+  tags: { inscrits: "Webi_Inscrit_" + P6_WS, live: "Webi_Attend_Live_" + P6_WS, absents: "Webi_Missed_Live_" + P6_WS,
+          replay: "Webi_Attend_Replay_" + P6_WS, partisTot: "Webi_Left_Early_" + P6_WS, clients: "Client_Bootcamp_Webi_" + P6_WS },
+  snapshot: { at: null, inscrits: null, live: null, absents: null, replay: null, partisTot: null, clients: null },
+} : null;
+
 // ---------- RDV sales (Calendly, équipe « Admission QVEMA ») — PROMO 5 uniquement ----------
 // LIVE si CALENDLY_TOKEN (Personal Access Token Calendly) est défini dans Vercel ; sinon dernier relevé connu.
 // Types d'événement : « Entretien d'admission – Bootcamp QVEMA » (note « Webi » = réservé après la conférence,
 // note « Setting » = réservé par un setter). Annulations motivées « test » ignorées.
+const P6_RDV_SINCE = (process.env.P6_RDV_SINCE || "").trim();
 const RDV5 = {
   org: "https://api.calendly.com/organizations/10937e19-f2f2-426a-85be-9ea6b62fde98",
-  since: "2026-11-25T00:00:00Z",
+  since: "2026-11-25T00:00:00Z", until: P6_RDV_SINCE || null, labels: ["PROMO 5", "WEBI 25/11/26"],
   types: { "b5656ff9-2eaa-45a9-82a3-4ffd67bea2ef": "Webi", "81e22495-ff7c-449f-baaa-e6b4a67ca1b0": "Setting" },
   snapshot: { at: "2026-11-25T22:45:00+01:00", rdv: 16, annules: 0, passes: 0, aVenir: 16, parSource: { Webi: 16, Setting: 0 }, parSales: {
     "Sacha AUDBERT": 5, "Alycia CIOLY": 3, "Ophélie GERMAIN": 2, "Julien JENNY": 2, "Anthony GROSVALET": 1, "Maxime DONNE": 1, "Valentin JAZOULI": 1, "Clément SOUM": 0 } },
 };
+const RDV6 = P6_RDV_SINCE ? { ...RDV5, since: P6_RDV_SINCE, until: null, labels: ["PROMO 6", ...(P6_ALIAS ? [P6_ALIAS] : [])],
+  snapshot: { at: null, rdv: 0, annules: 0, passes: 0, aVenir: 0, parSource: { Webi: 0, Setting: 0 }, parSales: {} } } : null;
 let _calInv = {}; // uri d'événement -> { emails, at } (les invités ne changent pas : cache 30 min)
 async function calGet(url, token) {
   const r = await fetch(url, { headers: { Authorization: "Bearer " + token } });
@@ -650,7 +704,9 @@ async function fetchRdvSales(cfg, promoFilter) {
   const snap = { source: "snapshot", ...cfg.snapshot, ventesApresRdv: null, conversion: null };
   if (!token) return snap;
   try {
-    let url = "https://api.calendly.com/scheduled_events?" + new URLSearchParams({ organization: cfg.org, min_start_time: cfg.since, count: "100", sort: "start_time:asc" });
+    const q = { organization: cfg.org, min_start_time: cfg.since, count: "100", sort: "start_time:asc" };
+    if (cfg.until) q.max_start_time = cfg.until;
+    let url = "https://api.calendly.com/scheduled_events?" + new URLSearchParams(q);
     const events = [];
     for (let i = 0; url && i < 20; i++) { const j = await calGet(url, token); events.push(...(j.collection || [])); url = j.pagination && j.pagination.next_page; }
     const typeOf = (e) => cfg.types[String(e.event_type || "").split("/").pop()];
@@ -672,7 +728,8 @@ async function fetchRdvSales(cfg, promoFilter) {
     }));
     // Clients payés (toutes promos) : e-mail -> date de paiement la plus ancienne + flag PROMO 5.
     const promoOf = (c) => String(c.fields["Promo"] || "").trim().toUpperCase();
-    const isP5 = (c) => promoOf(c) === "PROMO 5" || promoOf(c) === "WEBI 25/11/26";
+    const labels = (cfg.labels || []).map((x) => String(x).trim().toUpperCase());
+    const isP5 = (c) => labels.includes(promoOf(c)); // « P5 » = promo suivie par ce bloc RDV (cfg.labels)
     const clients = await airtableAll(T.clients, ["Email", "Email paiement", "Statut Paiement", "Date Paiement", "Promo"]).catch(() => []);
     const paidAt = new Map(); // email -> { at, p5 }
     for (const c of clients) {
@@ -827,15 +884,20 @@ module.exports = async (req, res) => {
   try {
     if (!_cache.data || Date.now() - _cache.at > _TTL) {
       if (!_inflight) _inflight = (async () => {
-        const [p2, p3, p4, p5, w5, r5] = await Promise.all([buildPromo2(), buildPromo3(), buildPromo4(), buildPromo5(), fetchWebiPresence(WEBI5_AC),
-          fetchRdvSales(RDV5, `OR(TRIM(UPPER({Promo})) = 'PROMO 5', TRIM({Promo}) = 'WEBI 25/11/26')`)]);
+        const [p2, p3, p4, p5, w5, r5, p6, w6, r6] = await Promise.all([buildPromo2(), buildPromo3(), buildPromo4(), buildPromo5(), fetchWebiPresence(WEBI5_AC),
+          fetchRdvSales(RDV5, `OR(TRIM(UPPER({Promo})) = 'PROMO 5', TRIM({Promo}) = 'WEBI 25/11/26')`),
+          buildPromo6().catch((e) => ({ promoLabel: "PROMO 6", error: String(e.message || e), kpis: {}, channels: [], campaigns: [], organique: [], creas: [], byDay: [], notes: ["Promo 6 indisponible : " + String(e.message || e)] })),
+          WEBI6_AC ? fetchWebiPresence(WEBI6_AC) : null,
+          RDV6 ? fetchRdvSales(RDV6, P6_FILTER) : null]);
         p5.webi = { date: WEBI5_AC.date, ...w5 };
         p5.rdv = r5;
+        if (w6) p6.webi = { date: WEBI6_AC.date, ...w6 };
+        if (r6) p6.rdv = r6;
         return {
           generatedAt: new Date().toISOString(),
           colors: COLORS,
-          promoOrder: ["PROMO 1", "PROMO 2", "PROMO 3", "PROMO 4", "PROMO 5"],
-          scopes: { "PROMO 1": promo1Scope(), "PROMO 2": p2, "PROMO 3": p3, "PROMO 4": p4, "PROMO 5": p5 },
+          promoOrder: ["PROMO 1", "PROMO 2", "PROMO 3", "PROMO 4", "PROMO 5", "PROMO 6"],
+          scopes: { "PROMO 1": promo1Scope(), "PROMO 2": p2, "PROMO 3": p3, "PROMO 4": p4, "PROMO 5": p5, "PROMO 6": p6 },
         };
       })().finally(() => { _inflight = null; });
       const data = await _inflight;
@@ -853,4 +915,4 @@ module.exports = async (req, res) => {
 };
 
 // Export pour tests hors-ligne (p3-selftest) : n'altère pas le handler Vercel.
-module.exports._test = { buildPromo3, buildPromo4, buildPromo5, buildPromo2, promo1Scope };
+module.exports._test = { buildPromo3, buildPromo4, buildPromo5, buildPromo6, buildPromo2, promo1Scope };

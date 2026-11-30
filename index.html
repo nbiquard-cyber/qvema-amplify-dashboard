@@ -2407,7 +2407,7 @@ if(AUTH && AUTH.token){
         +k('Absents au live',NUM(abs),P(pc(abs,ins))+' des inscrits','var(--red)')
         +k('Partis avant 30 min',NUM(left),P(pc(left,live))+' des présents','#ff9f1c')
         +k('Replay regardé',NUM(rep),rep?P(pc(rep,abs))+' des absents':'aucun pour l\'instant','var(--accent2)');
-      const steps=[['Inscrits au webi',ins,'var(--accent)'],['Présents au live',live,'var(--green)'],['Restés plus de 30 min',restes,'var(--accent2)'],['Ventes Promo 5',ventes,'var(--purple)']];
+      const steps=[['Inscrits au webi',ins,'var(--accent)'],['Présents au live',live,'var(--green)'],['Restés plus de 30 min',restes,'var(--accent2)'],['Ventes '+(s.promoLabel||'PROMO 5').replace('PROMO','Promo'),ventes,'var(--purple)']];
       document.getElementById('acq-webi-funnel').innerHTML=steps.map(([lab,v,col],i)=>
         '<div style="display:flex;align-items:center;gap:10px;margin:5px 0;font-size:13px"><div style="width:170px;flex:0 0 170px">'+lab+'</div>'
         +'<div style="flex:1;background:var(--panel2);border-radius:6px;height:20px;overflow:hidden"><div style="height:100%;width:'+(ins?Math.max(v?1.5:0,v/ins*100):0)+'%;background:'+col+'"></div></div>'
@@ -2431,13 +2431,13 @@ if(AUTH && AUTH.token){
         +kk('RDV pris',NUM(R.rdv),pc2(R.rdv,liveN)+' des présents · '+pc2(R.rdv,insN)+' des inscrits','var(--sales)')
         +kk('Réalisés / à venir',NUM(R.passes||0)+' / '+NUM(R.aVenir||0),'selon l\'heure du rdv','var(--accent2)')
         +kk('Annulés',NUM(R.annules||0),'hors tests','var(--red)')
-        +kk('Ventes après RDV',R.ventesApresRdv==null?'—':NUM(R.ventesApresRdv),R.ventesApresRdv==null?'branchement Calendly requis':'achat PROMO 5 après la prise de rdv','var(--green)')
+        +kk('Ventes après RDV',R.ventesApresRdv==null?'—':NUM(R.ventesApresRdv),R.ventesApresRdv==null?'branchement Calendly requis':'achat '+(s.promoLabel||'PROMO 5')+' après la prise de rdv','var(--green)')
         +kk('Taux de conversion',R.conversion==null?'—':String(R.conversion).replace('.',',')+' %',R.conversion==null?(R.passes?'':'aucun rdv réalisé pour l\'instant'):'ventes ÷ rdv réalisés','var(--purple)')
         +'</div>'
         +'<div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px;font-size:12.5px"><span style="color:var(--muted)">Source :</span>'
         +Object.entries(R.parSource||{}).map(([k,v])=>'<span>'+(k==='Webi'?'Après la conférence':'Setting')+' <b>'+NUM(v)+'</b></span>').join('')+'</div>'
         +(sales.length?'<div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:6px;font-size:12.5px"><span style="color:var(--muted)">Par sales :</span>'+sales.map(([n,v])=>'<span>'+escHtml(n)+' <b>'+NUM(v)+'</b></span>').join('')+'</div>':'')
-        +'<div class="note" style="margin-top:8px">'+(R.source==='live'?'Calendly en temps réel'+(R.emailsRdv!=null?' · '+NUM(R.emailsRdv)+' e-mails de prospects rapprochés des ventes PROMO 5':'')+(R.dejaClients?' · '+NUM(R.dejaClients)+' rdv retiré'+(R.dejaClients>1?'s':'')+' (pris par des personnes ayant déjà payé)':''):'Relevé Calendly du '+new Date(R.at).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' (ajoute CALENDLY_TOKEN dans Vercel pour le temps réel et la conversion rdv → vente)')+'.</div>';
+        +'<div class="note" style="margin-top:8px">'+(R.source==='live'?'Calendly en temps réel'+(R.emailsRdv!=null?' · '+NUM(R.emailsRdv)+' e-mails de prospects rapprochés des ventes '+(s.promoLabel||'PROMO 5'):'')+(R.dejaClients?' · '+NUM(R.dejaClients)+' rdv retiré'+(R.dejaClients>1?'s':'')+' (pris par des personnes ayant déjà payé)':''):'Relevé Calendly du '+new Date(R.at).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' (ajoute CALENDLY_TOKEN dans Vercel pour le temps réel et la conversion rdv → vente)')+'.</div>';
     }
     // Acheteurs rapprochés de leur opt-in autrement que par l'e-mail (téléphone, nom, saisie manuelle).
     { const rc=document.getElementById('acq-rappro-card'), rl=s.rapprochements||[], so=s.sansOptin||0;
