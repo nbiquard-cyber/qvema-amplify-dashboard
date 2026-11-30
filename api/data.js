@@ -24,7 +24,7 @@ const BOOTCAMP_4X = [32250, 46666, 37250, 27250]; // mensualité plan 4x (322,50
 const AMPLIFY = [100000]; // Amplify Connect (1000€) - jamais compté dans le bootcamp
 
 // Libellés de promo saisis dans Airtable → promo du dashboard (l'option « PROMO 5 » a été renommée « WEBI 25/11/26 »).
-const PROMO_ALIAS = { "WEBI 25/11/26": "PROMO 5", ...(process.env.P6_PROMO_ALIAS ? { [process.env.P6_PROMO_ALIAS.trim()]: "PROMO 6" } : {}) };
+const PROMO_ALIAS = { "WEBI 25/11/26": "PROMO 5", [(process.env.P6_PROMO_ALIAS || "WEBI 02/12/26").trim()]: "PROMO 6" };
 async function airtableAll(table, fields) {
   const out = [];
   let offset = null;
@@ -1420,7 +1420,7 @@ module.exports = async (req, res) => {
         prixUnitaire: 1490, // défaut (Promo 2/3/4)
         prixByPromo: { "PROMO 1": 1290, "PROMO 2": 1490, "PROMO 3": 1490, "PROMO 4": 1490, "PROMO 5": 1490, "PROMO 6": Number(process.env.P6_PRIX) || 1490 },
         // Date du webinaire de lancement par promo (affichée sous « Inscrits payés » ; mêmes dates que l'onglet Acquisition).
-        webiByPromo: { "PROMO 1": "10/06/2026", "PROMO 2": "22/07/2026", "PROMO 5": "25/11/2026", ...(process.env.P6_WEBI_DATE ? { "PROMO 6": process.env.P6_WEBI_DATE } : {}) },
+        webiByPromo: { "PROMO 1": "10/06/2026", "PROMO 2": "22/07/2026", "PROMO 5": "25/11/2026", "PROMO 6": process.env.P6_WEBI_DATE || "02/12/2026" },
       },
       amplify: {
         membresPayants: acPayants.length,

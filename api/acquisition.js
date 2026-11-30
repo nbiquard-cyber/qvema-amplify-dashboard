@@ -160,9 +160,10 @@ const P5_META = {
 //  · P6_META_SINCE, P6_META_INCLUDE_IDS, P6_META_ALIASES, P6_OPEN_TEXT.
 //  · P6_WEBI_DATE   date du webi (JJ/MM/AAAA) : active le bloc « Présence au webinaire » (tags AC Webi_*_JJ/MM/AA).
 //  · P6_RDV_SINCE   date ISO d'ouverture des RDV Calendly P6 : active le bloc RDV P6 et arrête celui de la P5 à cette date.
+// PROMO 6 = webi du 02/12/2026, option Clients « WEBI 02/12/26 » (valeurs par défaut, surchargeables dans Vercel).
 const P6_OPTIN_SINCE = process.env.P6_OPTIN_SINCE || "2026-11-26";
 const P6_META = {
-  liveDate: process.env.P6_WEBI_DATE || "à venir",
+  liveDate: process.env.P6_WEBI_DATE || "02/12/2026",
   match: envRe(process.env.P6_META_MATCH, "Promo 6"),
   matchLabel: process.env.P6_META_MATCH || "(non défini)",
   includeIds: (process.env.P6_META_INCLUDE_IDS || "").split(",").map((s) => s.trim()).filter(Boolean),
@@ -626,7 +627,7 @@ function buildPromo5() {
 }
 
 // PROMO 6 : même chemin que la P5. Clients {Promo} = 'PROMO 6' (ou libellé « WEBI … » via P6_PROMO_ALIAS).
-const P6_ALIAS = (process.env.P6_PROMO_ALIAS || "").trim();
+const P6_ALIAS = (process.env.P6_PROMO_ALIAS || "WEBI 02/12/26").trim();
 const P6_FILTER = P6_ALIAS ? `OR(TRIM(UPPER({Promo})) = 'PROMO 6', TRIM({Promo}) = '${P6_ALIAS.replace(/'/g, "\\'")}')` : `TRIM(UPPER({Promo})) = 'PROMO 6'`;
 function buildPromo6() {
   const view = process.env.P6_WEBI_VIEW || "Inscrits Webi 6";
@@ -670,7 +671,7 @@ async function fetchWebiPresence(cfg) {
 }
 
 // PROMO 6 : actif seulement quand P6_WEBI_DATE (JJ/MM/AAAA) est défini ; tags WebinarJam au même format que la P5.
-const P6_WD = (process.env.P6_WEBI_DATE || "").trim();
+const P6_WD = (process.env.P6_WEBI_DATE || "02/12/2026").trim();
 const P6_WS = /^\d{2}\/\d{2}\/\d{4}$/.test(P6_WD) ? P6_WD.slice(0, 6) + P6_WD.slice(8) : null; // 27/01/2027 -> 27/01/27
 const WEBI6_AC = P6_WS ? {
   date: P6_WD, search: P6_WS,
@@ -683,7 +684,7 @@ const WEBI6_AC = P6_WS ? {
 // LIVE si CALENDLY_TOKEN (Personal Access Token Calendly) est défini dans Vercel ; sinon dernier relevé connu.
 // Types d'événement : « Entretien d'admission – Bootcamp QVEMA » (note « Webi » = réservé après la conférence,
 // note « Setting » = réservé par un setter). Annulations motivées « test » ignorées.
-const P6_RDV_SINCE = (process.env.P6_RDV_SINCE || "").trim();
+const P6_RDV_SINCE = (process.env.P6_RDV_SINCE || "2026-12-02T19:00:00Z").trim(); // début du webi P6 (20h Paris) : rdv après = P6, avant = P5
 const RDV5 = {
   org: "https://api.calendly.com/organizations/10937e19-f2f2-426a-85be-9ea6b62fde98",
   since: "2026-11-25T00:00:00Z", until: P6_RDV_SINCE || null, labels: ["PROMO 5", "WEBI 25/11/26"],
