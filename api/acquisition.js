@@ -155,17 +155,18 @@ const P5_META = {
 // ---------- PROMO 6 — préparée sur le modèle de la P5. Tout est réglable dans Vercel, sans toucher au code :
 //  · P6_WEBI_VIEW   vue Airtable des opt-ins (défaut « Inscrits Webi 6 ») ; tant qu'elle n'existe pas, repli sur
 //                   les opt-ins créés depuis P6_OPTIN_SINCE (défaut 2026-11-26, lendemain du webi P5).
-//  · P6_META_MATCH  nom des campagnes Meta P6 (texte ou /regex/). Dépense Meta DÉSACTIVÉE tant qu'il n'est pas défini :
-//                   les campagnes « Décembre 2026 » restent comptées en P5 (aucun double-comptage).
+//  · P6_META_MATCH  nom des campagnes Meta P6 (défaut : mêmes que la P5) ; P5 et P6 se partagent la dépense par date
+//                   (P5_META_UNTIL = 26/11, P6_META_SINCE = 27/11) : aucun double-comptage.
 //  · P6_META_SINCE, P6_META_INCLUDE_IDS, P6_META_ALIASES, P6_OPEN_TEXT.
 //  · P6_WEBI_DATE   date du webi (JJ/MM/AAAA) : active le bloc « Présence au webinaire » (tags AC Webi_*_JJ/MM/AA).
 //  · P6_RDV_SINCE   date ISO d'ouverture des RDV Calendly P6 : active le bloc RDV P6 et arrête celui de la P5 à cette date.
 // PROMO 6 = webi du 02/12/2026, option Clients « WEBI 02/12/26 » (valeurs par défaut, surchargeables dans Vercel).
-const P6_OPTIN_SINCE = process.env.P6_OPTIN_SINCE || "2026-11-26";
+const P6_OPTIN_SINCE = process.env.P6_OPTIN_SINCE || "2026-11-27"; // lendemain de la fin de fenêtre P5 (26/11)
 const P6_META = {
   liveDate: process.env.P6_WEBI_DATE || "02/12/2026",
-  match: envRe(process.env.P6_META_MATCH, "Promo 6"),
-  matchLabel: process.env.P6_META_MATCH || "(non défini)",
+  // Mêmes campagnes que la P5 (« Novembre 2026 » / « Décembre 2026 ») : le partage P5/P6 se fait par DATE (P5 ≤ 26/11, P6 ≥ 27/11).
+  match: envRe(process.env.P6_META_MATCH || "/Novembre\\s*2026|D[ée]cembre\\s*2026/i", "Novembre 2026"),
+  matchLabel: process.env.P6_META_MATCH || "Novembre 2026 ou Décembre 2026",
   includeIds: (process.env.P6_META_INCLUDE_IDS || "").split(",").map((s) => s.trim()).filter(Boolean),
   rtgMatch: /RTG|retarget|remarketing/i,
   aliases: envJson(process.env.P6_META_ALIASES),
@@ -340,7 +341,8 @@ async function buildPromo2() {
 async function buildPromoLive(cfg) {
   const META = cfg.meta;
   const OPTIN_FIELDS = ["Email", "Created", "UTM Source", "UTM Medium", "UTM Campaign", "UTM Content", "First Name", "Last name", "Phone"];
-  const since = cfg.since, until = todayParis();
+  // Fenêtre : since → min(cfg.until, aujourd'hui). cfg.until clôt une promo terminée (ex. P5 au 26/11, la P6 prend le relais le 27/11).
+  const today = todayParis(), since = cfg.since, until = cfg.until && cfg.until < today ? cfg.until : today;
   // Vue absente (ex. promo pas encore lancée) : repli sur une formule (cfg.webiFallback) si fournie, sinon aucun inscrit.
   const optinsP = airtableAll(T.optin, OPTIN_FIELDS, null, cfg.webiView)
     .catch(() => (cfg.webiFallback ? airtableAll(T.optin, OPTIN_FIELDS, cfg.webiFallback) : []))
@@ -620,6 +622,7 @@ function buildPromo5() {
     webiLabel: "Inscrits Webi 5",
     openText: process.env.P5_OPEN_TEXT || "inscriptions webi 5",
     since: process.env.P5_META_SINCE || "2026-11-01",
+    until: process.env.P5_META_UNTIL || "2026-11-26", // fin de la P5 : la dépense à partir du 27/11 va à la P6
     meta: P5_META,
     metaEnabled: !!CONFIG.metaToken,
     metaOffNote: "Dépense Meta non branchée (META_ACCESS_TOKEN manquant)",
@@ -640,8 +643,8 @@ function buildPromo6() {
     openText: process.env.P6_OPEN_TEXT || "opt-ins depuis le " + P6_OPTIN_SINCE.split("-").reverse().join("/"),
     since: process.env.P6_META_SINCE || P6_OPTIN_SINCE,
     meta: P6_META,
-    metaEnabled: !!CONFIG.metaToken && !!process.env.P6_META_MATCH,
-    metaOffNote: CONFIG.metaToken ? "Dépense Meta P6 non branchée : définir P6_META_MATCH (nom des campagnes P6) dans Vercel" : "Dépense Meta non branchée (META_ACCESS_TOKEN manquant)",
+    metaEnabled: !!CONFIG.metaToken,
+    metaOffNote: "Dépense Meta non branchée (META_ACCESS_TOKEN manquant)",
   });
 }
 
