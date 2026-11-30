@@ -687,15 +687,16 @@ const WEBI6_AC = P6_WS ? {
 // LIVE si CALENDLY_TOKEN (Personal Access Token Calendly) est défini dans Vercel ; sinon dernier relevé connu.
 // Types d'événement : « Entretien d'admission – Bootcamp QVEMA » (note « Webi » = réservé après la conférence,
 // note « Setting » = réservé par un setter). Annulations motivées « test » ignorées.
-const P6_RDV_SINCE = (process.env.P6_RDV_SINCE || "2026-12-02T19:00:00Z").trim(); // début du webi P6 (20h Paris) : rdv après = P6, avant = P5
+const P6_RDV_SINCE = (process.env.P6_RDV_SINCE || "2026-12-02T19:00:00Z").trim(); // début du webi P6 (20h Paris) : rdv RÉSERVÉ après = P6, avant = P5
 const RDV5 = {
   org: "https://api.calendly.com/organizations/10937e19-f2f2-426a-85be-9ea6b62fde98",
-  since: "2026-11-25T00:00:00Z", until: P6_RDV_SINCE || null, labels: ["PROMO 5", "WEBI 25/11/26"],
+  // Rattachement par DATE DE RÉSERVATION : un rdv réservé avant le début du webi P6 reste P5, même s'il a lieu après.
+  since: "2026-11-25T00:00:00Z", bookedBefore: P6_RDV_SINCE || null, labels: ["PROMO 5", "WEBI 25/11/26"],
   types: { "b5656ff9-2eaa-45a9-82a3-4ffd67bea2ef": "Webi", "81e22495-ff7c-449f-baaa-e6b4a67ca1b0": "Setting" },
   snapshot: { at: "2026-11-25T22:45:00+01:00", rdv: 16, annules: 0, passes: 0, aVenir: 16, parSource: { Webi: 16, Setting: 0 }, parSales: {
     "Sacha AUDBERT": 5, "Alycia CIOLY": 3, "Ophélie GERMAIN": 2, "Julien JENNY": 2, "Anthony GROSVALET": 1, "Maxime DONNE": 1, "Valentin JAZOULI": 1, "Clément SOUM": 0 } },
 };
-const RDV6 = P6_RDV_SINCE ? { ...RDV5, since: P6_RDV_SINCE, until: null, labels: ["PROMO 6", ...(P6_ALIAS ? [P6_ALIAS] : [])],
+const RDV6 = P6_RDV_SINCE ? { ...RDV5, since: P6_RDV_SINCE, bookedBefore: null, bookedFrom: P6_RDV_SINCE, labels: ["PROMO 6", ...(P6_ALIAS ? [P6_ALIAS] : [])],
   snapshot: { at: null, rdv: 0, annules: 0, passes: 0, aVenir: 0, parSource: { Webi: 0, Setting: 0 }, parSales: {} } } : null;
 let _calInv = {}; // uri d'événement -> { emails, at } (les invités ne changent pas : cache 30 min)
 async function calGet(url, token) {
@@ -709,12 +710,13 @@ async function fetchRdvSales(cfg, promoFilter) {
   if (!token) return snap;
   try {
     const q = { organization: cfg.org, min_start_time: cfg.since, count: "100", sort: "start_time:asc" };
-    if (cfg.until) q.max_start_time = cfg.until;
     let url = "https://api.calendly.com/scheduled_events?" + new URLSearchParams(q);
     const events = [];
     for (let i = 0; url && i < 20; i++) { const j = await calGet(url, token); events.push(...(j.collection || [])); url = j.pagination && j.pagination.next_page; }
     const typeOf = (e) => cfg.types[String(e.event_type || "").split("/").pop()];
-    const mine = events.filter((e) => typeOf(e));
+    const bookedAt = (e) => Date.parse(e.created_at) || 0;
+    const inWindow = (e) => (!cfg.bookedBefore || bookedAt(e) < Date.parse(cfg.bookedBefore)) && (!cfg.bookedFrom || bookedAt(e) >= Date.parse(cfg.bookedFrom));
+    const mine = events.filter((e) => typeOf(e) && inWindow(e));
     const isTest = (e) => e.status === "canceled" && /test/i.test((e.cancellation && e.cancellation.reason) || "");
     const now = Date.now();
     // Invités (e-mail + date de réservation) des rdv actifs — cache 30 min par événement.
