@@ -430,7 +430,7 @@
       <div class="grid kpis kpis6">
         <div class="card kpi"><div class="label">Inscrits payés</div><div class="value yellow" id="bc-inscrits">—</div><div class="sub" id="bc-inscrits-sub"></div></div>
         <div class="card kpi"><div class="label">Vendus par les sales</div><div class="value sales" id="bc-sales">—</div><div class="sub" id="bc-sales-sub"></div></div>
-        <div class="card kpi"><div class="label">CA généré</div><div class="value blue" id="bc-cagenere">—</div><div class="sub">valeur totale des ventes</div></div>
+        <div class="card kpi"><div class="label">CA généré</div><div class="value blue" id="bc-cagenere">—</div><div class="sub"><span id="bc-cagenere-ht"></span>valeur totale des ventes (TTC)</div></div>
         <div class="card kpi"><div class="label">CA encaissé</div><div class="value green" id="bc-caencaisse">—</div><div class="sub" id="bc-caencaisse-sub"></div></div>
         <div class="card kpi"><div class="label">Reste à encaisser</div><div class="value purple" id="bc-careste">—</div><div class="sub">échéancier 4x à venir</div></div>
         <div class="card kpi"><div class="label">Coaching individuels</div><div class="value" style="color:#e0a44a" id="bc-coaching">—</div><div class="sub" id="bc-coaching-sub">produit additionnel</div></div>
@@ -478,7 +478,7 @@
       <div class="row2" id="bc-row-detail">
         <div class="card" id="bc-card-detail">
           <h3><span class="dot"></span>Détail par promo</h3>
-          <table id="bc-promo-table"><thead><tr><th>Promo</th><th class="num">Inscrits</th><th class="num">CA généré</th></tr></thead><tbody></tbody></table>
+          <table id="bc-promo-table"><thead><tr><th>Promo</th><th class="num">Inscrits</th><th class="num">CA généré TTC</th><th class="num">CA généré HT</th></tr></thead><tbody></tbody></table>
         </div>
         <div class="card" id="bc-card-alumni">
           <h3><span class="dot"></span>Amplify Connect (alumni bootcamp)</h3>
@@ -877,10 +877,14 @@ function renderBcPilotage(s, scopeLabel){
   const prixP = (bc.prixByPromo && bc.prixByPromo[currentPromo]) || null;
   const webiP = (bc.webiByPromo && bc.webiByPromo[currentPromo]) || null;
   document.getElementById('bc-inscrits-sub').textContent = scopeLabel + (webiP ? ' · webi '+webiP : '') + (prixP ? ' · prix '+EUR(prixP) : '');
+  // HT = TTC ÷ 1,2 (TVA 20 % sur toutes les ventes Bootcamp).
+  const HT = v => v==null ? null : Math.round(v/1.2);
+  const htLine = v => v==null ? '' : `<b style="color:var(--txt);font-size:15px">${EUR(HT(v))} HT</b><br>`;
   document.getElementById('bc-cagenere').textContent = EUR(s.caGenere);
+  document.getElementById('bc-cagenere-ht').innerHTML = htLine(s.caGenere);
   document.getElementById('bc-caencaisse').textContent = EUR(s.caEncaisse);
   const pct = s.caEncaisse!=null && s.caGenere ? Math.round(s.caEncaisse/s.caGenere*100) : null;
-  document.getElementById('bc-caencaisse-sub').textContent = pct!=null ? pct+'% du CA généré' : 'Stripe indispo';
+  document.getElementById('bc-caencaisse-sub').innerHTML = htLine(s.caEncaisse) + (pct!=null ? pct+'% du CA généré (TTC)' : 'Stripe indispo');
   document.getElementById('bc-careste').textContent = EUR(s.caRestantAEncaisser);
   const co = s.coaching || {count:0, ca:0};
   document.getElementById('bc-coaching').textContent = NUM(co.count)+(co.count>1?' pers.':co.count===1?' pers.':'');
@@ -914,7 +918,7 @@ function renderBcPilotage(s, scopeLabel){
     const abTot = ab.reduce((t,x)=>t+x[1],0);
     document.getElementById('bc-alumni-note').textContent = abTot ? NUM(abTot)+' alumni bootcamp inscrits à Amplify Connect · 1er paiement en 2027' : 'Aucun alumni bootcamp inscrit pour l\'instant';
     const tb = document.querySelector('#bc-promo-table tbody'); tb.innerHTML='';
-    pe.forEach(([k,v])=>{ tb.insertAdjacentHTML('beforeend',`<tr><td>${k}</td><td class="num">${NUM(v.count)}</td><td class="num">${EUR(v.montant)}</td></tr>`); });
+    pe.forEach(([k,v])=>{ tb.insertAdjacentHTML('beforeend',`<tr><td>${k}</td><td class="num">${NUM(v.count)}</td><td class="num">${EUR(v.montant)}</td><td class="num">${EUR(HT(v.montant))}</td></tr>`); });
   } else { destroy('promo'); }
 
   const scnt = s.statutCounts||{};
