@@ -635,7 +635,7 @@
       <div class="note" id="acq-webi-note"></div>
       <div id="acq-rdv" style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px"></div></div>
     <div class="card" id="acq-crea-card" style="margin-top:16px"><h3>Créas Meta — par juré (dépense par publicité ÷ inscrits UTM content)</h3>
-      <table id="acq-crea-table"><thead><tr><th>Juré / publicité</th><th class="num">Inscrits</th><th class="num">Ventes</th><th class="num">Conv.</th><th class="num">Dépense</th><th class="num">CPL réel</th></tr></thead><tbody></tbody></table>
+      <table id="acq-crea-table"><thead><tr><th>Juré / publicité</th><th class="num">Inscrits</th><th class="num" id="acq-crea-rdv-th">RDV pris</th><th class="num">Ventes</th><th class="num">Conv.</th><th class="num">Dépense</th><th class="num">CPL réel</th></tr></thead><tbody></tbody></table>
       <div class="note" id="acq-crea-note"></div></div>
     <div class="card hidden" id="acq-rappro-card" style="margin-top:16px"><h3>Acheteurs avec un e-mail différent de leur inscription</h3>
       <table id="acq-rappro-table"><thead><tr><th>Acheteur</th><th>E-mail d'achat</th><th>E-mail d'inscription (opt-in)</th><th>Retrouvé par</th><th>Source</th></tr></thead><tbody></tbody></table>
@@ -2457,8 +2457,9 @@ if(AUTH && AUTH.token){
     else {
       cc.classList.remove('hidden');
       const ctb=document.querySelector('#acq-crea-table tbody'); ctb.innerHTML='';
+      const hasRdv=!!s.creasRdv; document.getElementById('acq-crea-rdv-th').classList.toggle('hidden',!hasRdv);
       const cells=(o)=>{ const conv=o.ins?(o.ventes/o.ins*100):null, cpl=(o.spend!=null&&o.ins)?o.spend/o.ins:null;
-        return '<td class="num">'+NUM(o.ins)+'</td><td class="num">'+NUM(o.ventes||0)+'</td>'
+        return '<td class="num">'+NUM(o.ins)+'</td>'+(hasRdv?'<td class="num">'+NUM(o.rdv||0)+'</td>':'')+'<td class="num">'+NUM(o.ventes||0)+'</td>'
           +'<td class="num">'+(conv!=null?conv.toFixed(1)+' %':'—')+'</td>'
           +'<td class="num">'+(o.spend!=null?EUR(Math.round(o.spend)):'—')+'</td>'
           +'<td class="num" style="font-weight:700;color:'+(cpl!=null&&cpl<=8?'var(--green)':'var(--txt)')+'">'+(cpl!=null?cpl.toLocaleString('fr-FR',{maximumFractionDigits:2})+' €':'—')+'</td>'; };
@@ -2471,7 +2472,7 @@ if(AUTH && AUTH.token){
           r.innerHTML='<td style="padding-left:30px;color:var(--muted)">'+escHtml(a.name)+'</td>'+cells(a); ctb.appendChild(r); return r; });
         tr.onclick=()=>{ const open=subs[0]&&subs[0].classList.contains('hidden'); subs.forEach(r=>r.classList.toggle('hidden',!open)); tr.querySelector('.acq-caret').textContent=open?'▾':'▸'; };
       });
-      document.getElementById('acq-crea-note').textContent='Juré = début du nom de la pub Meta (« Marc - … » → Marc) ; les pubs sans prénom sont listées une par une. Inscrits et ventes rattachés via l\'UTM content ({{ad.name}}). Clique sur un juré pour voir ses publicités.'+(s.creasSpendOk===false?' ⚠ Dépense par publicité indisponible pour l\'instant (Meta).':'');
+      document.getElementById('acq-crea-note').textContent='Juré = début du nom de la pub Meta (« Marc - … » → Marc) ; les pubs sans prénom sont listées une par une. Inscrits et ventes rattachés via l\'UTM content ({{ad.name}}). Clique sur un juré pour voir ses publicités.'+(s.creasRdv?' RDV pris = rdv Calendly actifs de la promo dont l\'e-mail correspond à un inscrit Meta ('+NUM(s.creasRdv.rattaches)+' rattachés sur '+NUM(s.creasRdv.total)+' personnes avec rdv ; les autres viennent d\'un autre canal ou ont réservé avec un autre e-mail).':'')+(s.creasSpendOk===false?' ⚠ Dépense par publicité indisponible pour l\'instant (Meta).':'');
     }
     // Organique — inscrits par intervenant × canal (UTM). Masqué si aucune donnée (ex. promos sans plan organique).
     const org=s.organique||[], oc=document.getElementById('acq-organique-row');

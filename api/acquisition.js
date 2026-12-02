@@ -537,6 +537,7 @@ async function buildPromoLive(cfg) {
     const row = (/^\d+$/.test(k) && adById[k]) || adMap[adKey(k)]
       || (adMap[adKey(k)] = { name: clean(k).replace(/[<>]/g, "").replace(/\s*-\s*copie(\s*\d+)?$/i, "").slice(0, 80), spend: null, ins: 0, ventes: 0 });
     row.ins += ins; row.ventes += creaVentes[k] || 0;
+    (row.keys = row.keys || []).push(k); // clés UTM content -> rattachement des rdv Calendly (handler)
   }
   const jures = {};
   for (const ad of Object.values(adMap)) {
@@ -546,7 +547,9 @@ async function buildPromoLive(cfg) {
     const j = jures[jn] || (jures[jn] = { jure: jn, flat: !jr, spend: 0, hasSpend: false, ins: 0, ventes: 0, ads: [] });
     if (ad.spend != null) { j.spend += ad.spend; j.hasSpend = true; }
     j.ins += ad.ins; j.ventes += ad.ventes;
-    j.ads.push({ name: ad.name, ins: ad.ins, ventes: ad.ventes, spend: ad.spend == null ? null : r2(ad.spend) });
+    const adOut = { name: ad.name, ins: ad.ins, ventes: ad.ventes, spend: ad.spend == null ? null : r2(ad.spend) };
+    Object.defineProperty(adOut, "_keys", { value: ad.keys || [], enumerable: false }); // non sérialisé
+    j.ads.push(adOut);
   }
   const creas = Object.values(jures).map((j) => ({ jure: j.jure, flat: j.flat, ins: j.ins, ventes: j.ventes, spend: j.hasSpend ? r2(j.spend) : null,
     ads: j.ads.sort((a, b) => ((b.spend || 0) - (a.spend || 0)) || (b.ins - a.ins)) }))
@@ -583,7 +586,7 @@ async function buildPromoLive(cfg) {
     if (badCur.length) notes.push("Campagne(s) dans une devise autre que EUR, exclue(s) du total : " + badCur.join(", ") + ".");
     if (dropped.length) notes.push("Hors périmètre " + cfg.promoLabel + " (" + perim + "), dépense ignorée : " + dropped.join(", ") + ".");
   }
-  return {
+  const out = {
     promoLabel: cfg.promoLabel, fenetre, liveDate: META.liveDate, spend, incomplete: !!optinError,
     inscrits, channels: channelList,
     byDay: days.map((d) => ({ d, ch: byDayMap[d] })),
@@ -604,6 +607,8 @@ async function buildPromoLive(cfg) {
     },
     notes,
   };
+  Object.defineProperty(out, "_emailCrea", { value: emailCrea, enumerable: false }); // e-mail opt-in -> pub (non sérialisé)
+  return out;
 }
 
 // PROMO 3 : funnel live (vue « Inscrits Webi 3 ») + dépense Meta LIVE (périmètre « Septembre 2026 »).
@@ -797,12 +802,27 @@ async function fetchRdvSales(cfg, promoFilter) {
       }
     }
     const passes = actifs.filter((e) => Date.parse(e.end_time) < now).length;
-    return { source: "live", at: new Date().toISOString(), rdv: actifs.length, annules: annules.length, passes, aVenir: actifs.length - passes,
+    const rdvOut = { source: "live", at: new Date().toISOString(), rdv: actifs.length, annules: annules.length, passes, aVenir: actifs.length - passes,
       parSource, parSales, emailsRdv: emails.size, dejaClients: exclus.length, ventesApresRdv, ventesHorsWebi: horsWebi.length, horsWebiEmails: horsWebi,
       conversion: passes ? Math.round((ventesApresRdv / passes) * 1000) / 10 : null };
+    Object.defineProperty(rdvOut, "_emails", { value: [...emails], enumerable: false }); // personnes ayant un rdv actif (non sérialisé)
+    return rdvOut;
   } catch (e) {
     return { ...snap, error: String(e.message || e).slice(0, 120) };
   }
+}
+
+// « RDV pris » par juré / publicité : personne ayant un rdv Calendly actif (bloc RDV de la promo) dont l'e-mail
+// correspond à un opt-in Meta → UTM content de cet opt-in. Rdv pris avec un e-mail inconnu des opt-ins Meta = non rattaché.
+function attachRdvToCreas(scope, rdv) {
+  if (!scope || !rdv || !Array.isArray(rdv._emails) || !scope._emailCrea || !Array.isArray(scope.creas)) return;
+  const byKey = {}; let rattaches = 0;
+  for (const em of rdv._emails) { const k = scope._emailCrea[em]; if (k) { byKey[k] = (byKey[k] || 0) + 1; rattaches++; } }
+  for (const j of scope.creas) {
+    j.rdv = 0;
+    for (const a of j.ads || []) { a.rdv = (a._keys || []).reduce((t, k) => t + (byKey[k] || 0), 0); j.rdv += a.rdv; }
+  }
+  scope.creasRdv = { rattaches, total: rdv._emails.length };
 }
 
 function promo1Scope() {
@@ -931,6 +951,7 @@ module.exports = async (req, res) => {
         p5.rdv = r5;
         if (w6) p6.webi = { date: WEBI6_AC.date, ...w6 };
         if (r6) p6.rdv = r6;
+        attachRdvToCreas(p5, r5); attachRdvToCreas(p6, r6);
         return {
           generatedAt: new Date().toISOString(),
           colors: COLORS,
