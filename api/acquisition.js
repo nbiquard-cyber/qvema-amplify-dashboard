@@ -106,7 +106,7 @@ const envRe = (v, d) => {
 };
 const envJson = (v) => { try { return JSON.parse(v || "{}") || {}; } catch (_) { return {}; } };
 const P3_META = {
-  liveDate: process.env.P3_LIVE_DATE || "à venir",
+  liveDate: process.env.P3_LIVE_DATE || "16/09/2026",
   // PÉRIMÈTRE (règle opérateur) : une campagne Meta appartient à la P3 ssi son nom contient « Septembre 2026 »…
   match: envRe(process.env.P3_META_MATCH, "Septembre 2026"),
   matchLabel: process.env.P3_META_MATCH || "Septembre 2026", // libellé humain de la règle (notes)
@@ -127,7 +127,7 @@ let _lastMeta = {};
 // le spend P3). Pour l'activer : définir dans Vercel P4_META_MATCH (nom de campagne, ex. « Novembre 2026 »)
 // + P4_META_SINCE (début de fenêtre, AAAA-MM-JJ), et au besoin P4_META_INCLUDE_IDS / P4_META_ALIASES / P4_LIVE_DATE.
 const P4_META = {
-  liveDate: process.env.P4_LIVE_DATE || "à venir",
+  liveDate: process.env.P4_LIVE_DATE || "27/10/2026",
   // Périmètre P4 : campagnes Meta nommées « Octobre 2026 » (distinct de « Septembre 2026 » = P3,
   // donc aucun double-comptage). Surchargeable via P4_META_MATCH (texte ou /regex/, ex. « Octobre 2026|Novembre 2026 »).
   match: envRe(process.env.P4_META_MATCH, "Octobre 2026"),
@@ -173,6 +173,28 @@ const P6_META = {
   accountNames: P3_META.accountNames,
 };
 
+// Airtable limite à 5 requêtes/s par base : avec 6 promos chargées en parallèle, des 429 faisaient tomber
+// silencieusement une vue d'inscrits à 0. On plafonne les appels simultanés et on relance sur 429 / 5xx.
+const AT_MAX = 4;
+let _atActive = 0;
+const _atQueue = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function atFetch(url) {
+  if (_atActive >= AT_MAX) await new Promise((r) => _atQueue.push(r));
+  _atActive++;
+  try {
+    for (let i = 0; ; i++) {
+      const r = await fetch(url, { headers: { Authorization: `Bearer ${CONFIG.airtableToken}` } });
+      if ((r.status === 429 || r.status >= 500) && i < 5) { await sleep(Math.min(8000, 600 * 2 ** i)); continue; }
+      return r;
+    }
+  } finally {
+    _atActive--;
+    const next = _atQueue.shift();
+    if (next) next();
+  }
+}
+
 async function airtableAll(table, fields, filterByFormula, view) {
   const out = [];
   let offset = null;
@@ -183,7 +205,7 @@ async function airtableAll(table, fields, filterByFormula, view) {
     if (filterByFormula) url.searchParams.set("filterByFormula", filterByFormula);
     if (view) url.searchParams.set("view", view);
     if (offset) url.searchParams.set("offset", offset);
-    const r = await fetch(url, { headers: { Authorization: `Bearer ${CONFIG.airtableToken}` } });
+    const r = await atFetch(url);
     if (!r.ok) throw new Error(`Airtable ${table} ${r.status}: ${await r.text()}`);
     const j = await r.json();
     out.push(...j.records);
@@ -344,9 +366,10 @@ async function buildPromoLive(cfg) {
   // Fenêtre : since → min(cfg.until, aujourd'hui). cfg.until clôt une promo terminée (ex. P5 au 26/11, la P6 prend le relais le 27/11).
   const today = todayParis(), since = cfg.since, until = cfg.until && cfg.until < today ? cfg.until : today;
   // Vue absente (ex. promo pas encore lancée) : repli sur une formule (cfg.webiFallback) si fournie, sinon aucun inscrit.
+  let optinError = null;
   const optinsP = airtableAll(T.optin, OPTIN_FIELDS, null, cfg.webiView)
-    .catch(() => (cfg.webiFallback ? airtableAll(T.optin, OPTIN_FIELDS, cfg.webiFallback) : []))
-    .catch(() => []);
+    .catch((e) => { if (!cfg.webiFallback) throw e; return airtableAll(T.optin, OPTIN_FIELDS, cfg.webiFallback); })
+    .catch((e) => { optinError = String(e.message || e).slice(0, 160); return []; });
   // Dépense Meta en parallèle des 2 appels Airtable ; null si désactivée pour cette promo (fallback = funnel seul).
   const metaP = cfg.metaEnabled
     ? fetchCampaignSpend({ token: CONFIG.metaToken, accounts: CONFIG.metaAccounts, since, until, apiVersion: CONFIG.apiVersion })
@@ -538,6 +561,7 @@ async function buildPromoLive(cfg) {
   const notes = [
     "Attribution UTM (source de vérité) : ① UTM checkout → ② match e-mail opt-in (1ᵉʳ contact) → ③ Direct. Inscrits = vue Airtable « " + cfg.webiLabel + " » (" + cfg.openText + ").",
   ];
+  if (optinError) notes.unshift("⚠ Inscrits non chargés (vue « " + cfg.webiLabel + " » : " + optinError + ") — inscrits, CPL et conversion faux sur cet affichage, recharger dans une minute.");
   if (!meta) {
     spend.note = cfg.metaOffNote;
     notes.push(cfg.metaOffNote + " : CPL, ROAS et CAC s'afficheront une fois branchés.");
@@ -560,7 +584,7 @@ async function buildPromoLive(cfg) {
     if (dropped.length) notes.push("Hors périmètre " + cfg.promoLabel + " (" + perim + "), dépense ignorée : " + dropped.join(", ") + ".");
   }
   return {
-    promoLabel: cfg.promoLabel, fenetre, liveDate: META.liveDate, spend,
+    promoLabel: cfg.promoLabel, fenetre, liveDate: META.liveDate, spend, incomplete: !!optinError,
     inscrits, channels: channelList,
     byDay: days.map((d) => ({ d, ch: byDayMap[d] })),
     // Campagnes : dépense Meta live (périmètre P3) + inscrits via UTM ; spend null = UTM non rattaché (colonnes Dépense/CPL vides).
@@ -591,6 +615,7 @@ function buildPromo3() {
     webiLabel: "Inscrits Webi 3",
     openText: "inscriptions ouvertes le 05/09",
     since: CONFIG.p3Since,
+    until: process.env.P3_META_UNTIL || "2026-09-30", // fin de la P3 : la P4 démarre le 01/10
     meta: P3_META,
     metaEnabled: !!CONFIG.metaToken,
     metaOffNote: "Dépense Meta non branchée (META_ACCESS_TOKEN manquant)",
@@ -607,6 +632,7 @@ function buildPromo4() {
     webiLabel: "Inscrits Webi 4",
     openText: process.env.P4_OPEN_TEXT || "inscriptions webi 4",
     since: process.env.P4_META_SINCE || "2026-10-01",
+    until: process.env.P4_META_UNTIL || "2026-10-31", // fin de la P4 : la P5 démarre le 01/11
     meta: P4_META,
     metaEnabled: !!CONFIG.metaToken, // périmètre P4 défini (« Octobre 2026 ») : dépense Meta LIVE comme la P3
     metaOffNote: "Dépense Meta non branchée (META_ACCESS_TOKEN manquant)",
@@ -907,7 +933,9 @@ module.exports = async (req, res) => {
         };
       })().finally(() => { _inflight = null; });
       const data = await _inflight;
-      _cache = { at: Date.now(), data };
+      // Résultat incomplet (vue d'inscrits en échec) : on le sert mais on ne le garde pas en cache.
+      const incomplete = Object.values(data.scopes).some((x) => x && x.incomplete);
+      _cache = { at: incomplete ? 0 : Date.now(), data };
     }
     res.statusCode = 200;
     res.setHeader("Content-Type", "application/json");
