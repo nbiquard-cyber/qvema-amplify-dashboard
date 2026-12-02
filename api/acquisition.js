@@ -608,6 +608,7 @@ async function buildPromoLive(cfg) {
     notes,
   };
   Object.defineProperty(out, "_emailCrea", { value: emailCrea, enumerable: false }); // e-mail opt-in -> pub (non sérialisé)
+  Object.defineProperty(out, "_emailChan", { value: emailChan, enumerable: false }); // e-mail opt-in -> canal (non sérialisé)
   return out;
 }
 
@@ -815,7 +816,15 @@ async function fetchRdvSales(cfg, promoFilter) {
 // « RDV pris » par juré / publicité : personne ayant un rdv Calendly actif (bloc RDV de la promo) dont l'e-mail
 // correspond à un opt-in Meta → UTM content de cet opt-in. Rdv pris avec un e-mail inconnu des opt-ins Meta = non rattaché.
 function attachRdvToCreas(scope, rdv) {
-  if (!scope || !rdv || !Array.isArray(rdv._emails) || !scope._emailCrea || !Array.isArray(scope.creas)) return;
+  if (!scope || !rdv || !Array.isArray(rdv._emails)) return;
+  // Par canal (tableau « Ventes & CA par canal ») : canal de l'opt-in de la promo portant le même e-mail.
+  if (scope._emailChan && Array.isArray(scope.channels)) {
+    const byChan = {}; let rc = 0;
+    for (const em of rdv._emails) { const c = scope._emailChan[em]; if (c) { byChan[c] = (byChan[c] || 0) + 1; rc++; } }
+    for (const c of scope.channels) c.rdv = byChan[c.name] || 0;
+    scope.chanRdv = { rattaches: rc, total: rdv._emails.length };
+  }
+  if (!scope._emailCrea || !Array.isArray(scope.creas)) return;
   const byKey = {}; let rattaches = 0;
   for (const em of rdv._emails) { const k = scope._emailCrea[em]; if (k) { byKey[k] = (byKey[k] || 0) + 1; rattaches++; } }
   for (const j of scope.creas) {

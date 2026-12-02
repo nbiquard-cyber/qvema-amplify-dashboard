@@ -627,7 +627,7 @@
         <table id="acq-camp-table"><thead><tr><th>Campagne</th><th class="num">Inscrits</th><th class="num">Ventes</th><th class="num">Conv.</th><th class="num">Dépense</th><th class="num">CPL réel</th></tr></thead><tbody></tbody></table>
         <div class="note" id="acq-camp-note"></div></div>
       <div class="card"><h3>Ventes & CA par canal (attribution UTM)</h3>
-        <table id="acq-chan-table"><thead><tr><th>Canal</th><th class="num">Inscrits</th><th class="num">Ventes</th><th class="num">Conv.</th><th class="num">CA généré</th><th class="num">Encaissé conv.</th></tr></thead><tbody></tbody></table></div>
+        <table id="acq-chan-table"><thead><tr><th>Canal</th><th class="num">Inscrits</th><th class="num" id="acq-chan-rdv-th">RDV pris</th><th class="num">Ventes</th><th class="num">Conv.</th><th class="num">CA généré</th><th class="num">Encaissé conv.</th></tr></thead><tbody></tbody></table><div class="note" id="acq-chan-note"></div></div>
     </div>
     <div class="card hidden" id="acq-webi-card" style="margin-top:16px"><h3>Présence au webinaire <span id="acq-webi-date" style="color:var(--muted);font-weight:400"></span></h3>
       <div class="grid kpis kpis5" id="acq-webi-kpis" style="margin-top:6px"></div>
@@ -2386,10 +2386,12 @@ if(AUTH && AUTH.token){
     document.getElementById('acq-camp-note').textContent=(s.utmCasses? s.utmCasses+' inscrits Meta à UTM cassé non rattachés à une campagne. ':'')+(s.spend.note||'');
     // Table canaux
     const tb2=document.querySelector('#acq-chan-table tbody'); tb2.innerHTML='';
+    const chRdv=!!s.chanRdv; document.getElementById('acq-chan-rdv-th').classList.toggle('hidden',!chRdv);
+    document.getElementById('acq-chan-note').textContent=chRdv?'RDV pris = rdv Calendly actifs de la promo, rattachés au canal d\'inscription par l\'e-mail ('+NUM(s.chanRdv.rattaches)+' sur '+NUM(s.chanRdv.total)+' personnes avec rdv ; les autres ne sont pas inscrites à ce webi ou ont réservé avec un autre e-mail).':'';
     s.channels.forEach(c=>{
       const tr=document.createElement('tr');
       tr.innerHTML='<td><span style="display:inline-block;width:9px;height:9px;border-radius:3px;background:'+(C[c.name]||'#666')+';margin-right:7px"></span>'+c.name+'</td>'+
-        '<td class="num">'+NUM(c.ins)+'</td><td class="num">'+NUM(c.ventes)+'</td>'+
+        '<td class="num">'+NUM(c.ins)+'</td>'+(chRdv?'<td class="num">'+NUM(c.rdv||0)+'</td>':'')+'<td class="num">'+NUM(c.ventes)+'</td>'+
         '<td class="num">'+(c.ins? (c.ventes/c.ins*100).toLocaleString('fr-FR',{maximumFractionDigits:2})+' %':'—')+'</td>'+
         '<td class="num">'+EUR(c.fac)+'</td><td class="num">'+EUR(Math.round(c.enc))+'</td>';
       tb2.appendChild(tr);
