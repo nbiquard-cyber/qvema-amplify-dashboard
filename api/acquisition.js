@@ -769,8 +769,11 @@ async function fetchRdvSales(cfg, promoFilter) {
       const at = Date.parse(c.fields["Date Paiement"] || c.createdTime || "") || 0;
       for (const m of [c.fields["Email"], c.fields["Email paiement"]].map((x) => String(x || "").trim().toLowerCase()).filter(Boolean)) {
         const prev = paidAt.get(m);
-        if (!prev || at < prev.at) paidAt.set(m, { at, p5: isP5(c) || (prev && prev.p5) });
-        else if (isP5(c)) prev.p5 = true;
+        // « HORS WEBI » / vide : Make n'a pas reconnu l'inscrit (paiement avec un autre e-mail que l'opt-in) ;
+        // s'il a pris un rdv dans la fenêtre de cette promo avant de payer, c'est bien une vente de cette promo.
+        const hors = !promoOf(c) || promoOf(c) === "HORS WEBI";
+        if (!prev || at < prev.at) paidAt.set(m, { at, p5: isP5(c) || (prev && prev.p5), hors: hors || (prev && prev.hors), rec: c.id });
+        else { if (isP5(c)) prev.p5 = true; if (hors) prev.hors = true; }
       }
     }
     // Un rdv pris par quelqu'un qui avait DÉJÀ payé n'est pas un rdv de vente : il sort de tous les compteurs.
@@ -784,15 +787,18 @@ async function fetchRdvSales(cfg, promoFilter) {
       parSales[host] = (parSales[host] || 0) + 1;
     }
     // Vente après RDV = acheteur PROMO 5 dont le paiement est POSTÉRIEUR à sa réservation.
-    const emails = new Set(); let ventesApresRdv = 0; const vus = new Set();
+    const emails = new Set(); let ventesApresRdv = 0; const vus = new Set(); const horsWebi = [];
     for (const e of actifs) for (const x of (_calInv[e.uri] || {}).inv || []) {
       emails.add(x.email);
       const p = paidAt.get(x.email);
-      if (p && p.p5 && p.at > x.booked && !vus.has(x.email)) { vus.add(x.email); ventesApresRdv++; }
+      if (p && (p.p5 || p.hors) && p.at > x.booked && !vus.has(x.email)) {
+        vus.add(x.email); ventesApresRdv++;
+        if (!p.p5) horsWebi.push(x.email); // vente rattachée par le rdv, fiche Clients encore en « HORS WEBI »
+      }
     }
     const passes = actifs.filter((e) => Date.parse(e.end_time) < now).length;
     return { source: "live", at: new Date().toISOString(), rdv: actifs.length, annules: annules.length, passes, aVenir: actifs.length - passes,
-      parSource, parSales, emailsRdv: emails.size, dejaClients: exclus.length, ventesApresRdv,
+      parSource, parSales, emailsRdv: emails.size, dejaClients: exclus.length, ventesApresRdv, ventesHorsWebi: horsWebi.length, horsWebiEmails: horsWebi,
       conversion: passes ? Math.round((ventesApresRdv / passes) * 1000) / 10 : null };
   } catch (e) {
     return { ...snap, error: String(e.message || e).slice(0, 120) };
