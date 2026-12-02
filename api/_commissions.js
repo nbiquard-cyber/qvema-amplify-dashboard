@@ -1,0 +1,172 @@
+// QVEMA Amplify — Commissions de la société Closers (job quotidien, appelé par /api/seo-cron?job=commissions).
+// Fichier préfixé "_" => pas une route Vercel (limite de 12 fonctions du plan Hobby).
+//
+// Règles (décision du 02/12/2026) :
+//  - Une commission par vente « Canal de vente = Closers » (table Clients), jamais deux : la table
+//    « Commissions Closers » porte la clé « Clé vente » = ID de la fiche Clients.
+//  - Délai de rétractation : 14 jours calendaires après le jour du paiement (heure de Paris).
+//    Commission due à partir du lendemain de « Fin rétractation ». Remboursé avant => pas de commission.
+//  - Taux : 15 % du HT si un rendez-vous Calendly (organisation QVEMA, non annulé) a été RÉSERVÉ avant
+//    le paiement, 23 % sinon. HT = TTC ÷ 1,2. Paiement en plusieurs fois : commission sur le montant global.
+//  - Statuts : En rétractation -> À facturer (ou Annulé (rétractation)). Le passage « À facturer » ->
+//    « Facturé » est fait par l'automatisation Airtable des 1er et 15 du mois (envoi de l'e-mail).
+//  - Le job ne modifie jamais une ligne « Facturé » (sauf pour poser une alerte) ni la case « RDV Calendly »
+//    après création (elle peut être corrigée à la main).
+
+const BASE = process.env.AIRTABLE_BASE || "appUjhN2jh25MBAAl";
+const TOKEN = () => process.env.AIRTABLE_WRITE_TOKEN || process.env.AIRTABLE_TOKEN || "";
+const CAL_TOKEN = () => process.env.CALENDLY_TOKEN || "";
+const CAL_ORG = "https://api.calendly.com/organizations/10937e19-f2f2-426a-85be-9ea6b62fde98";
+const DEPUIS = "2026-11-23"; // le champ « Canal de vente » est rempli par Make depuis cette date
+const TVA = 1.2;
+const DELAI = 14;
+
+const T_CLIENTS = "tblalRhenwmZZgenq";
+const C = {
+  prenom: "fldt7kTeP5g1CytHq", nom: "fldeqQYwBwv8SY9mO", promo: "fldQxES8oMKXUWeG7", email: "fldi38mWslhXpaIKH",
+  email2: "fldTNaWZ1OCAHXAcz", montant: "fldZmCUYC2iBIc1oN", mode: "fldkp7VrlMJVvyljH", datePaiement: "fld32xfGM0MJmk172",
+  created: "fldMGxa1UrIg0ZR8p", statut: "fldsglp25jahWeLiH", canal: "fldbJKZBKNTQCyiQU", produit: "fldQEe1liPpnYuYnw",
+};
+const T_COM = "tblbTD1VaQfXZEBEE";
+const K = {
+  apprenant: "fldhjLl9lQRDefpaN", vente: "fldKNkALEJvchxF1i", cle: "fldBupxaGpVW68IhW", email: "fldMakuG2gPUI4rR6",
+  produit: "fldADRkYsfxSMbB2g", mode: "fldiMPYgm8AyHt5Pz", datePaiement: "fldL0x9MFMlITJFTB", fin: "fldf3nnl65fzfWQeD",
+  ttc: "fld9omPANSYGc7HMf", ht: "fld4LdLrwUWdooMFA", rdv: "fldokE7TF3sSpqC5g", rdvDetail: "fld33iT9cZaRVM7jP",
+  statut: "fldKYtnfgT4fqfTyR", factureLe: "fld2sxDKQnWuLuXf0", alerte: "fldgpvds1A2jZRHyZ",
+};
+const S = { retract: "En rétractation", afacturer: "À facturer", facture: "Facturé", annule: "Annulé (rétractation)" };
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const str = (v) => (v == null ? "" : typeof v === "object" ? String(v.name || "") : String(v)).trim();
+const r2 = (n) => Math.round(n * 100) / 100;
+
+// Date du jour (calendaire) à Paris, au format AAAA-MM-JJ.
+const parisDay = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+const addDays = (ymd, n) => { const d = new Date(ymd + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const frDateTime = (iso) => new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+
+async function at(method, path, body) {
+  for (let i = 0; i < 6; i++) {
+    const r = await fetch("https://api.airtable.com/v0/" + BASE + "/" + path, {
+      method, headers: { Authorization: "Bearer " + TOKEN(), "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (r.status === 429 || r.status >= 500) { await sleep(700 * 2 ** i); continue; }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error("Airtable " + method + " " + path.split("?")[0] + " " + r.status + " : " + JSON.stringify(j).slice(0, 200));
+    return j;
+  }
+  throw new Error("Airtable indisponible (" + path.split("?")[0] + ")");
+}
+async function listAll(table, fields) {
+  const out = []; let offset = "";
+  do {
+    const q = new URLSearchParams({ pageSize: "100", returnFieldsByFieldId: "true" });
+    fields.forEach((f) => q.append("fields[]", f));
+    if (offset) q.set("offset", offset);
+    const j = await at("GET", table + "?" + q);
+    out.push(...(j.records || [])); offset = j.offset || "";
+  } while (offset);
+  return out;
+}
+async function inBatches(method, table, records) {
+  for (let i = 0; i < records.length; i += 10) {
+    await at(method, table, { records: records.slice(i, i + 10), typecast: true });
+    await sleep(250);
+  }
+}
+
+// Rendez-vous Calendly (organisation QVEMA) réservé AVANT le paiement, pour l'un des e-mails de l'acheteur.
+async function rdvAvant(emails, paidMs) {
+  const tok = CAL_TOKEN();
+  if (!tok) return { ok: false, error: "CALENDLY_TOKEN absent" };
+  let best = null;
+  for (const em of emails) {
+    const q = new URLSearchParams({ organization: CAL_ORG, invitee_email: em, count: "100", status: "active" });
+    const r = await fetch("https://api.calendly.com/scheduled_events?" + q, { headers: { Authorization: "Bearer " + tok } });
+    if (!r.ok) return { ok: false, error: "Calendly HTTP " + r.status };
+    const j = await r.json();
+    for (const e of j.collection || []) {
+      const booked = Date.parse(e.created_at) || 0;
+      if (!booked || booked >= paidMs) continue;
+      if (!best || booked > best.booked) best = { booked, e };
+    }
+  }
+  if (!best) return { ok: true, rdv: false };
+  const e = best.e, host = ((e.event_memberships || [])[0] || {}).user_name || "?";
+  return { ok: true, rdv: true, detail: "Réservé le " + frDateTime(e.created_at) + " · rdv du " + frDateTime(e.start_time) + " avec " + host };
+}
+
+async function run({ dry = false, now = new Date() } = {}) {
+  if (!TOKEN()) throw new Error("AIRTABLE_TOKEN absent");
+  const today = parisDay(now);
+  const [clients, rows] = await Promise.all([
+    listAll(T_CLIENTS, Object.values(C)),
+    listAll(T_COM, [K.cle, K.statut, K.alerte, K.apprenant]),
+  ]);
+  const byKey = new Map();
+  const doublons = [];
+  for (const r of rows) {
+    const k = str(r.fields[K.cle]);
+    if (!k) continue;
+    if (byKey.has(k)) doublons.push(k); else byKey.set(k, r);
+  }
+
+  const creates = [], updates = [], log = [];
+  for (const c of clients) {
+    const f = c.fields;
+    if (str(f[C.canal]) !== "Closers") continue;
+    if (/test/i.test(str(f[C.promo]))) continue;
+    const paidIso = f[C.datePaiement] || f[C.created] || c.createdTime;
+    const paidMs = Date.parse(paidIso) || 0;
+    if (!paidMs || parisDay(new Date(paidMs)) < DEPUIS) continue;
+    const statut = str(f[C.statut]);
+    const fin = addDays(parisDay(new Date(paidMs)), DELAI);
+    const delaiPasse = today > fin; // commission due à partir du lendemain de la fin du délai
+    const nom = [str(f[C.prenom]), str(f[C.nom])].filter(Boolean).join(" ");
+    const email = str(f[C.email]).toLowerCase();
+    const existing = byKey.get(c.id);
+
+    if (!existing) {
+      let st = null;
+      if (statut === "Payé") st = delaiPasse ? S.afacturer : S.retract;
+      else if (statut === "Remboursé") st = S.annule;
+      if (!st) { log.push({ email, action: "ignorée (statut " + (statut || "vide") + ")" }); continue; }
+      const emails = [...new Set([email, str(f[C.email2]).toLowerCase()].filter(Boolean))];
+      const cal = await rdvAvant(emails, paidMs);
+      if (!cal.ok) throw new Error("Vérification Calendly impossible : " + cal.error); // ne jamais créer une ligne avec un taux faux
+      const ttc = Number(f[C.montant]) || 0;
+      const fields = {
+        [K.apprenant]: nom ? nom + " — " + email : email, [K.vente]: [c.id], [K.cle]: c.id, [K.email]: email || null,
+        [K.produit]: str(f[C.produit]), [K.mode]: str(f[C.mode]), [K.datePaiement]: new Date(paidMs).toISOString(), [K.fin]: fin,
+        [K.ttc]: ttc, [K.ht]: r2(ttc / TVA), [K.rdv]: !!cal.rdv, [K.rdvDetail]: cal.rdv ? cal.detail : "Aucun rdv Calendly trouvé avant le paiement", [K.statut]: st,
+      };
+      if (!ttc) fields[K.alerte] = "Montant vide dans Clients : à vérifier";
+      creates.push({ fields });
+      log.push({ email, action: "créée", statut: st, rdv: !!cal.rdv, ht: r2(ttc / TVA), commission: r2((ttc / TVA) * (cal.rdv ? 0.15 : 0.23)) });
+      continue;
+    }
+
+    const cur = str(existing.fields[K.statut]);
+    const alerte = str(existing.fields[K.alerte]);
+    const upd = {};
+    if (cur === S.retract) {
+      if (statut === "Remboursé") upd[K.statut] = S.annule;
+      else if (statut === "Payé" && delaiPasse) upd[K.statut] = S.afacturer;
+    } else if (cur === S.afacturer && statut === "Remboursé") {
+      // Délai passé mais pas encore facturé : on laisse « À facturer » et on prévient.
+      if (!alerte) upd[K.alerte] = "Remboursé après les 14 jours : à vérifier avant facturation";
+    } else if (cur === S.facture && statut === "Remboursé") {
+      if (!alerte) upd[K.alerte] = "Remboursé après facturation";
+    }
+    if (Object.keys(upd).length) { updates.push({ id: existing.id, fields: upd }); log.push({ email, action: "mise à jour", ...Object.fromEntries(Object.entries(upd).map(([k, v]) => [k === K.statut ? "statut" : "alerte", v])) }); }
+  }
+
+  if (!dry) {
+    if (creates.length) await inBatches("POST", T_COM, creates);
+    if (updates.length) await inBatches("PATCH", T_COM, updates);
+  }
+  return { ok: true, dry, today, crees: creates.length, majs: updates.length, doublons, log };
+}
+
+module.exports = { run };

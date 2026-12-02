@@ -39,6 +39,10 @@
     {
       "path": "/api/rs",
       "schedule": "0 5 * * *"
+    },
+    {
+      "path": "/api/seo-cron?job=commissions",
+      "schedule": "0 3 * * *"
     }
   ]
 }
