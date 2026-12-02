@@ -5,7 +5,8 @@
 //  - Une commission par vente « Canal de vente = Closers » (table Clients), jamais deux : la table
 //    « Commissions Closers » porte la clé « Clé vente » = ID de la fiche Clients.
 //  - Délai de rétractation : 14 jours calendaires après le jour du paiement (heure de Paris).
-//    Commission due à partir du lendemain de « Fin rétractation ». Remboursé avant => pas de commission.
+//    Commission due à partir du lendemain de « Fin rétractation ». QVEMA ne rembourse jamais après 14 jours :
+//    tout « Remboursé » vu avant facturation => Annulé (rétractation) ; après facturation => alerte (avoir à demander).
 //  - Taux : 15 % du HT si un rendez-vous Calendly (organisation QVEMA, non annulé) a été RÉSERVÉ avant
 //    le paiement, 23 % sinon. HT = TTC ÷ 1,2. Paiement en plusieurs fois : commission sur le montant global.
 //  - Statuts : En rétractation -> À facturer (ou Annulé (rétractation)). Le passage « À facturer » ->
@@ -137,11 +138,7 @@ async function run({ dry = false, now = new Date() } = {}) {
       let st = null;
       let alerteInit = "";
       if (statut === "Payé") st = delaiPasse ? S.afacturer : S.retract;
-      else if (statut === "Remboursé") {
-        // Remboursement vu seulement après la fin du délai (ex. job en panne) : on ne peut pas prouver qu'il était dans les 14 jours.
-        if (delaiPasse) { st = S.afacturer; alerteInit = "Remboursé, constaté après les 14 jours : vérifier la date du remboursement avant facturation"; }
-        else st = S.annule;
-      }
+      else if (statut === "Remboursé") st = S.annule; // QVEMA ne rembourse jamais après 14 j : tout remboursement = rétractation
       if (!st) { log.push({ email, action: "ignorée (statut " + (statut || "vide") + ")" }); continue; }
       const emails = [...new Set([email, str(f[C.email2]).toLowerCase()].filter((x) => x && /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(x)))];
       const cal = st === S.annule ? { ok: true, rdv: false } : await rdvAvant(emails, paidMs);
@@ -165,13 +162,11 @@ async function run({ dry = false, now = new Date() } = {}) {
     const alerte = str(existing.fields[K.alerte]);
     const upd = {};
     if (cur === S.retract) {
-      if (statut === "Remboursé") {
-        if (!delaiPasse) upd[K.statut] = S.annule;
-        else { upd[K.statut] = S.afacturer; if (!alerte) upd[K.alerte] = "Remboursé, constaté après les 14 jours : vérifier la date du remboursement avant facturation"; }
-      } else if (statut === "Payé" && delaiPasse) upd[K.statut] = S.afacturer;
+      if (statut === "Remboursé") upd[K.statut] = S.annule;
+      else if (statut === "Payé" && delaiPasse) upd[K.statut] = S.afacturer;
     } else if (cur === S.afacturer && statut === "Remboursé") {
-      // Délai passé mais pas encore facturé : on laisse « À facturer » et on prévient.
-      if (!alerte) upd[K.alerte] = "Remboursé après les 14 jours : à vérifier avant facturation";
+      // Pas encore facturé : un remboursement (forcément une rétractation, traitée tard) annule la commission.
+      upd[K.statut] = S.annule;
     } else if (cur === S.facture && statut === "Remboursé") {
       if (!alerte) upd[K.alerte] = "Remboursé après facturation";
     }
