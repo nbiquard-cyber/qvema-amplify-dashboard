@@ -30,7 +30,7 @@ module.exports = async (req, res) => {
       return res.end(JSON.stringify({ ok: false, error: "unauthorized" }));
     }
     try {
-      const out = await commissions.run({ dry: String(req.query.dry || "") === "1" });
+      const out = await commissions.run({ dry: String(req.query.dry || "") === "1", recalc: String(req.query.recalc || "") === "1" });
       res.statusCode = 200;
       return res.end(JSON.stringify(out));
     } catch (e) {

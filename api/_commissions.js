@@ -7,8 +7,9 @@
 //  - Délai de rétractation : 14 jours calendaires après le jour du paiement (heure de Paris).
 //    Commission due à partir du lendemain de « Fin rétractation ». QVEMA ne rembourse jamais après 14 jours :
 //    tout « Remboursé » vu avant facturation => Annulé (rétractation) ; après facturation => alerte (avoir à demander).
-//  - Taux : 15 % du HT si un rendez-vous Calendly (organisation QVEMA, non annulé) a été RÉSERVÉ avant
-//    le paiement, 23 % sinon. HT = TTC ÷ 1,2. Paiement en plusieurs fois : commission sur le montant global.
+//  - Taux (décision du 02/12/2026) : on regarde le dernier rendez-vous Calendly (organisation QVEMA, non annulé)
+//    RÉSERVÉ avant le paiement. Lien « Webi » (calendly.com/admission-qvema/entretien-d-admission-bootcamp-qvema)
+//    => 15 % du HT. Lien « Setting » (…-qvema-1), autre type de rdv, ou aucun rdv => 23 %. HT = TTC ÷ 1,2. Paiement en plusieurs fois : commission sur le montant global.
 //  - Statuts : En rétractation -> À facturer (ou Annulé (rétractation)). Le passage « À facturer » ->
 //    « Facturé » est fait par l'automatisation Airtable des 1er et 15 du mois (envoi de l'e-mail).
 //  - Le job ne modifie jamais une ligne « Facturé » (sauf pour poser une alerte) ni la case « RDV Calendly »
@@ -18,6 +19,8 @@ const BASE = process.env.AIRTABLE_BASE || "appUjhN2jh25MBAAl";
 const TOKEN = () => process.env.AIRTABLE_WRITE_TOKEN || process.env.AIRTABLE_TOKEN || "";
 const CAL_TOKEN = () => process.env.CALENDLY_TOKEN || "";
 const CAL_ORG = "https://api.calendly.com/organizations/10937e19-f2f2-426a-85be-9ea6b62fde98";
+const TYPE_WEBI = "b5656ff9-2eaa-45a9-82a3-4ffd67bea2ef";   // …/entretien-d-admission-bootcamp-qvema   -> 15 %
+const TYPE_SETTING = "81e22495-ff7c-449f-baaa-e6b4a67ca1b0"; // …/entretien-d-admission-bootcamp-qvema-1 -> 23 %
 const DEPUIS = "2026-11-23"; // le champ « Canal de vente » est rempli par Make depuis cette date
 const TVA = 1.2;
 const DELAI = 14;
@@ -98,12 +101,15 @@ async function rdvAvant(emails, paidMs) {
       if (!best || booked > best.booked) best = { booked, e };
     }
   }
-  if (!best) return { ok: true, rdv: false };
+  if (!best) return { ok: true, rdv: false, detail: "Aucun rdv Calendly avant le paiement → 23 %" };
   const e = best.e, host = ((e.event_memberships || [])[0] || {}).user_name || "?";
-  return { ok: true, rdv: true, detail: "Réservé le " + frDateTime(e.created_at) + " · rdv du " + frDateTime(e.start_time) + " avec " + host };
+  const type = String(e.event_type || "").split("/").pop();
+  const lien = type === TYPE_WEBI ? "lien Webi → 15 %" : type === TYPE_SETTING ? "lien Setting (-1) → 23 %" : "autre type de rdv (" + (e.name || "?") + ") → 23 %";
+  // « rdv » = case 15 % : uniquement le lien Webi.
+  return { ok: true, rdv: type === TYPE_WEBI, detail: lien + " · réservé le " + frDateTime(e.created_at) + " · rdv du " + frDateTime(e.start_time) + " avec " + host };
 }
 
-async function run({ dry = false, now = new Date() } = {}) {
+async function run({ dry = false, recalc = false, now = new Date() } = {}) {
   if (!TOKEN()) throw new Error("AIRTABLE_TOKEN absent");
   const today = parisDay(now);
   const [clients, rows] = await Promise.all([
@@ -148,7 +154,7 @@ async function run({ dry = false, now = new Date() } = {}) {
       const fields = {
         [K.apprenant]: nom ? nom + " — " + email : email, [K.vente]: [c.id], [K.cle]: c.id, [K.email]: email || null,
         [K.produit]: str(f[C.produit]), [K.mode]: str(f[C.mode]), [K.datePaiement]: new Date(paidMs).toISOString(), [K.fin]: fin,
-        [K.ttc]: ttc, [K.ht]: r2(ttc / TVA), [K.rdv]: !!cal.rdv, [K.rdvDetail]: cal.rdv ? cal.detail : "Aucun rdv Calendly trouvé avant le paiement", [K.statut]: st,
+        [K.ttc]: ttc, [K.ht]: r2(ttc / TVA), [K.rdv]: !!cal.rdv, [K.rdvDetail]: cal.detail || "", [K.statut]: st,
       };
       fields[K.verif] = nowIso;
       if (alerteInit) fields[K.alerte] = alerteInit;
@@ -169,6 +175,13 @@ async function run({ dry = false, now = new Date() } = {}) {
       upd[K.statut] = S.annule;
     } else if (cur === S.facture && statut === "Remboursé") {
       if (!alerte) upd[K.alerte] = "Remboursé après facturation";
+    }
+    // ?recalc=1 : recalcule le taux (lien Calendly) des lignes pas encore facturées (changement de règle).
+    if (recalc && (cur === S.retract || cur === S.afacturer)) {
+      const emails = [...new Set([email, str(f[C.email2]).toLowerCase()].filter((x) => x && /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(x)))];
+      const cal = await rdvAvant(emails, paidMs);
+      if (!cal.ok) erreurs.push({ email, erreur: "Calendly (recalc) : " + cal.error });
+      else { upd[K.rdv] = !!cal.rdv; upd[K.rdvDetail] = cal.detail || ""; }
     }
     // Montant corrigé dans Clients tant que la commission n'est pas facturée : on suit.
     if (cur === S.retract || cur === S.afacturer) {
