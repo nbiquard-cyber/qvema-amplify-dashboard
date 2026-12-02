@@ -29,7 +29,7 @@ const C = {
 };
 const T_COM = "tblbTD1VaQfXZEBEE";
 const K = {
-  apprenant: "fldhjLl9lQRDefpaN", vente: "fldKNkALEJvchxF1i", cle: "fldBupxaGpVW68IhW", email: "fldMakuG2gPUI4rR6",
+  verif: "fldhO72EOjpc5pNp9", apprenant: "fldhjLl9lQRDefpaN", vente: "fldKNkALEJvchxF1i", cle: "fldBupxaGpVW68IhW", email: "fldMakuG2gPUI4rR6",
   produit: "fldADRkYsfxSMbB2g", mode: "fldiMPYgm8AyHt5Pz", datePaiement: "fldL0x9MFMlITJFTB", fin: "fldf3nnl65fzfWQeD",
   ttc: "fld9omPANSYGc7HMf", ht: "fld4LdLrwUWdooMFA", rdv: "fldokE7TF3sSpqC5g", rdvDetail: "fld33iT9cZaRVM7jP",
   statut: "fldKYtnfgT4fqfTyR", factureLe: "fld2sxDKQnWuLuXf0", alerte: "fldgpvds1A2jZRHyZ",
@@ -83,8 +83,13 @@ async function rdvAvant(emails, paidMs) {
   let best = null;
   for (const em of emails) {
     const q = new URLSearchParams({ organization: CAL_ORG, invitee_email: em, count: "100", status: "active" });
-    const r = await fetch("https://api.calendly.com/scheduled_events?" + q, { headers: { Authorization: "Bearer " + tok } });
-    if (!r.ok) return { ok: false, error: "Calendly HTTP " + r.status };
+    let r = null;
+    for (let i = 0; i < 4; i++) {
+      r = await fetch("https://api.calendly.com/scheduled_events?" + q, { headers: { Authorization: "Bearer " + tok } }).catch(() => null);
+      if (r && r.status !== 429 && r.status < 500) break;
+      await sleep(800 * 2 ** i);
+    }
+    if (!r || !r.ok) return { ok: false, error: "Calendly HTTP " + (r ? r.status : "réseau") };
     const j = await r.json();
     for (const e of j.collection || []) {
       const booked = Date.parse(e.created_at) || 0;
@@ -102,7 +107,7 @@ async function run({ dry = false, now = new Date() } = {}) {
   const today = parisDay(now);
   const [clients, rows] = await Promise.all([
     listAll(T_CLIENTS, Object.values(C)),
-    listAll(T_COM, [K.cle, K.statut, K.alerte, K.apprenant]),
+    listAll(T_COM, [K.cle, K.statut, K.alerte, K.apprenant, K.ttc]),
   ]);
   const byKey = new Map();
   const doublons = [];
@@ -112,7 +117,8 @@ async function run({ dry = false, now = new Date() } = {}) {
     if (byKey.has(k)) doublons.push(k); else byKey.set(k, r);
   }
 
-  const creates = [], updates = [], log = [];
+  const creates = [], updates = [], log = [], erreurs = [];
+  const nowIso = now.toISOString();
   for (const c of clients) {
     const f = c.fields;
     if (str(f[C.canal]) !== "Closers") continue;
@@ -129,19 +135,27 @@ async function run({ dry = false, now = new Date() } = {}) {
 
     if (!existing) {
       let st = null;
+      let alerteInit = "";
       if (statut === "Payé") st = delaiPasse ? S.afacturer : S.retract;
-      else if (statut === "Remboursé") st = S.annule;
+      else if (statut === "Remboursé") {
+        // Remboursement vu seulement après la fin du délai (ex. job en panne) : on ne peut pas prouver qu'il était dans les 14 jours.
+        if (delaiPasse) { st = S.afacturer; alerteInit = "Remboursé, constaté après les 14 jours : vérifier la date du remboursement avant facturation"; }
+        else st = S.annule;
+      }
       if (!st) { log.push({ email, action: "ignorée (statut " + (statut || "vide") + ")" }); continue; }
-      const emails = [...new Set([email, str(f[C.email2]).toLowerCase()].filter(Boolean))];
-      const cal = await rdvAvant(emails, paidMs);
-      if (!cal.ok) throw new Error("Vérification Calendly impossible : " + cal.error); // ne jamais créer une ligne avec un taux faux
+      const emails = [...new Set([email, str(f[C.email2]).toLowerCase()].filter((x) => x && /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(x)))];
+      const cal = st === S.annule ? { ok: true, rdv: false } : await rdvAvant(emails, paidMs);
+      // Calendly indisponible pour CETTE vente : on ne crée pas sa ligne (taux inconnu), on réessaie la nuit suivante, le reste continue.
+      if (!cal.ok) { erreurs.push({ email, erreur: "Calendly : " + cal.error }); continue; }
       const ttc = Number(f[C.montant]) || 0;
       const fields = {
         [K.apprenant]: nom ? nom + " — " + email : email, [K.vente]: [c.id], [K.cle]: c.id, [K.email]: email || null,
         [K.produit]: str(f[C.produit]), [K.mode]: str(f[C.mode]), [K.datePaiement]: new Date(paidMs).toISOString(), [K.fin]: fin,
         [K.ttc]: ttc, [K.ht]: r2(ttc / TVA), [K.rdv]: !!cal.rdv, [K.rdvDetail]: cal.rdv ? cal.detail : "Aucun rdv Calendly trouvé avant le paiement", [K.statut]: st,
       };
-      if (!ttc) fields[K.alerte] = "Montant vide dans Clients : à vérifier";
+      fields[K.verif] = nowIso;
+      if (alerteInit) fields[K.alerte] = alerteInit;
+      else if (!ttc) fields[K.alerte] = "Montant vide dans Clients : à vérifier";
       creates.push({ fields });
       log.push({ email, action: "créée", statut: st, rdv: !!cal.rdv, ht: r2(ttc / TVA), commission: r2((ttc / TVA) * (cal.rdv ? 0.15 : 0.23)) });
       continue;
@@ -151,22 +165,36 @@ async function run({ dry = false, now = new Date() } = {}) {
     const alerte = str(existing.fields[K.alerte]);
     const upd = {};
     if (cur === S.retract) {
-      if (statut === "Remboursé") upd[K.statut] = S.annule;
-      else if (statut === "Payé" && delaiPasse) upd[K.statut] = S.afacturer;
+      if (statut === "Remboursé") {
+        if (!delaiPasse) upd[K.statut] = S.annule;
+        else { upd[K.statut] = S.afacturer; if (!alerte) upd[K.alerte] = "Remboursé, constaté après les 14 jours : vérifier la date du remboursement avant facturation"; }
+      } else if (statut === "Payé" && delaiPasse) upd[K.statut] = S.afacturer;
     } else if (cur === S.afacturer && statut === "Remboursé") {
       // Délai passé mais pas encore facturé : on laisse « À facturer » et on prévient.
       if (!alerte) upd[K.alerte] = "Remboursé après les 14 jours : à vérifier avant facturation";
     } else if (cur === S.facture && statut === "Remboursé") {
       if (!alerte) upd[K.alerte] = "Remboursé après facturation";
     }
-    if (Object.keys(upd).length) { updates.push({ id: existing.id, fields: upd }); log.push({ email, action: "mise à jour", ...Object.fromEntries(Object.entries(upd).map(([k, v]) => [k === K.statut ? "statut" : "alerte", v])) }); }
+    // Montant corrigé dans Clients tant que la commission n'est pas facturée : on suit.
+    if (cur === S.retract || cur === S.afacturer) {
+      const ttc = Number(f[C.montant]) || 0;
+      if (ttc && ttc !== Number(existing.fields[K.ttc] || 0)) {
+        upd[K.ttc] = ttc; upd[K.ht] = r2(ttc / TVA);
+        if (/^Montant vide/.test(alerte)) upd[K.alerte] = null;
+      }
+      upd[K.verif] = nowIso; // preuve que le job tourne (contrôlée dans l'e-mail du 1er/15)
+    }
+    const changed = Object.keys(upd).filter((k) => k !== K.verif);
+    if (!changed.length) { if (upd[K.verif]) updates.push({ id: existing.id, fields: upd }); continue; }
+    {
+      updates.push({ id: existing.id, fields: upd }); log.push({ email, action: "mise à jour", champs: Object.fromEntries(changed.map((k) => [k, upd[k]])) }); }
   }
 
   if (!dry) {
     if (creates.length) await inBatches("POST", T_COM, creates);
     if (updates.length) await inBatches("PATCH", T_COM, updates);
   }
-  return { ok: true, dry, today, crees: creates.length, majs: updates.length, doublons, log };
+  return { ok: erreurs.length === 0, dry, today, crees: creates.length, majs: updates.length, doublons, erreurs, log };
 }
 
 module.exports = { run };
