@@ -759,7 +759,7 @@ async function fetchRdvSales(cfg, promoFilter) {
       try {
         const j = await calGet(e.uri + "/invitees?count=100", token);
         const list = (j.collection || []).filter((x) => x.status !== "canceled")
-          .map((x) => ({ email: String(x.email || "").trim().toLowerCase(), booked: Date.parse(x.created_at) || Date.parse(e.created_at) || now }))
+          .map((x) => ({ email: String(x.email || "").trim().toLowerCase(), name: String(x.name || "").trim(), booked: Date.parse(x.created_at) || Date.parse(e.created_at) || now }))
           .filter((x) => x.email);
         _calInv[e.uri] = { inv: list, at: now };
       } catch (_) { _calInv[e.uri] = { inv: [], at: now - 1700000 }; }
@@ -768,12 +768,19 @@ async function fetchRdvSales(cfg, promoFilter) {
     const promoOf = (c) => String(c.fields["Promo"] || "").trim().toUpperCase();
     const labels = (cfg.labels || []).map((x) => String(x).trim().toUpperCase());
     const isP5 = (c) => labels.includes(promoOf(c)); // « P5 » = promo suivie par ce bloc RDV (cfg.labels)
-    const clients = await airtableAll(T.clients, ["Email", "Email paiement", "Statut Paiement", "Date Paiement", "Promo"]).catch(() => []);
+    const clients = await airtableAll(T.clients, ["Email", "Email paiement", "Email opt-in", "Prénom", "Nom", "Statut Paiement", "Date Paiement", "Promo"]).catch(() => []);
     const paidAt = new Map(); // email -> { at, p5 }
+    // Rdv pris avec un e-mail inconnu des fiches Clients : rattachement par prénom + nom (Calendly) si un seul client porte ce nom.
+    const nk = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]+/g, " ").trim().split(" ").filter(Boolean).sort().join(" ");
+    const byName = new Map(); // nom normalisé -> e-mail clé dans paidAt (null si homonymes)
     for (const c of clients) {
-      if (String(c.fields["Statut Paiement"] || "").trim() !== "Payé" || /test/i.test(promoOf(c))) continue;
+      // Vente = payé, ou prélèvement SEPA en cours (même règle que les ventes du tableau de bord).
+      if (!["Payé", "Prélèvement en cours"].includes(String(c.fields["Statut Paiement"] || "").trim()) || /test/i.test(promoOf(c))) continue;
       const at = Date.parse(c.fields["Date Paiement"] || c.createdTime || "") || 0;
-      for (const m of [c.fields["Email"], c.fields["Email paiement"]].map((x) => String(x || "").trim().toLowerCase()).filter(Boolean)) {
+      const k = nk(String(c.fields["Prénom"] || "") + " " + String(c.fields["Nom"] || ""));
+      const key0 = String(c.fields["Email"] || "").trim().toLowerCase();
+      if (k && k.includes(" ") && key0) byName.set(k, byName.has(k) && byName.get(k) !== key0 ? null : key0);
+      for (const m of [c.fields["Email"], c.fields["Email paiement"], c.fields["Email opt-in"]].map((x) => String(x || "").trim().toLowerCase()).filter(Boolean)) {
         const prev = paidAt.get(m);
         // « HORS WEBI » / vide : Make n'a pas reconnu l'inscrit (paiement avec un autre e-mail que l'opt-in) ;
         // s'il a pris un rdv dans la fenêtre de cette promo avant de payer, c'est bien une vente de cette promo.
@@ -782,8 +789,9 @@ async function fetchRdvSales(cfg, promoFilter) {
         else { if (isP5(c)) prev.p5 = true; if (hors) prev.hors = true; }
       }
     }
+    const payOf = (x) => paidAt.get(x.email) || (() => { const m = byName.get(nk(x.name)); return m ? paidAt.get(m) : null; })();
     // Un rdv pris par quelqu'un qui avait DÉJÀ payé n'est pas un rdv de vente : il sort de tous les compteurs.
-    const dejaClient = (e) => ((_calInv[e.uri] || {}).inv || []).some((x) => { const p = paidAt.get(x.email); return p && p.at && p.at <= x.booked; });
+    const dejaClient = (e) => ((_calInv[e.uri] || {}).inv || []).some((x) => { const p = payOf(x); return p && p.at && p.at <= x.booked; });
     const exclus = actifsAll.filter(dejaClient);
     const actifs = actifsAll.filter((e) => !dejaClient(e)), annules = mine.filter((e) => e.status === "canceled" && !isTest(e));
     const parSource = { Webi: 0, Setting: 0 }, parSales = {};
@@ -796,9 +804,9 @@ async function fetchRdvSales(cfg, promoFilter) {
     const emails = new Set(); let ventesApresRdv = 0; const vus = new Set(); const horsWebi = [];
     for (const e of actifs) for (const x of (_calInv[e.uri] || {}).inv || []) {
       emails.add(x.email);
-      const p = paidAt.get(x.email);
-      if (p && (p.p5 || p.hors) && p.at > x.booked && !vus.has(x.email)) {
-        vus.add(x.email); ventesApresRdv++;
+      const p = payOf(x);
+      if (p && (p.p5 || p.hors) && p.at > x.booked && !vus.has(p.rec)) {
+        vus.add(p.rec); ventesApresRdv++;
         if (!p.p5) horsWebi.push(x.email); // vente rattachée par le rdv, fiche Clients encore en « HORS WEBI »
       }
     }
