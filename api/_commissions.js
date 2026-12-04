@@ -38,6 +38,8 @@ const K = {
   ttc: "fld9omPANSYGc7HMf", ht: "fld4LdLrwUWdooMFA", rdv: "fldokE7TF3sSpqC5g", rdvDetail: "fld33iT9cZaRVM7jP",
   statut: "fldKYtnfgT4fqfTyR", factureLe: "fld2sxDKQnWuLuXf0", alerte: "fldgpvds1A2jZRHyZ",
 };
+const A_SEPA = "Prélèvement SEPA pas encore encaissé — en attente du statut Payé";
+const A_SEPA_KO = "Prélèvement SEPA refusé";
 const S = { retract: "En rétractation", afacturer: "À facturer", facture: "Facturé", annule: "Annulé (rétractation)" };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -110,6 +112,7 @@ async function rdvAvant(emails, paidMs) {
 }
 
 async function run({ dry = false, recalc = false, now = new Date() } = {}) {
+  if (!dry && now.getTime() > Date.now() + 3600000) throw new Error("Date simulée interdite hors simulation (dry=1)");
   if (!TOKEN()) throw new Error("AIRTABLE_TOKEN absent");
   const today = parisDay(now);
   const [clients, rows] = await Promise.all([
@@ -144,6 +147,7 @@ async function run({ dry = false, recalc = false, now = new Date() } = {}) {
       let st = null;
       let alerteInit = "";
       if (statut === "Payé") st = delaiPasse ? S.afacturer : S.retract;
+      else if (statut === "Prélèvement en cours") { st = S.retract; if (delaiPasse) alerteInit = A_SEPA; } // SEPA pas encore encaissé : jamais « À facturer » avant « Payé »
       else if (statut === "Remboursé") st = S.annule; // QVEMA ne rembourse jamais après 14 j : tout remboursement = rétractation
       if (!st) { log.push({ email, action: "ignorée (statut " + (statut || "vide") + ")" }); continue; }
       const emails = [...new Set([email, str(f[C.email2]).toLowerCase()].filter((x) => x && /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(x)))];
@@ -168,8 +172,12 @@ async function run({ dry = false, recalc = false, now = new Date() } = {}) {
     const alerte = str(existing.fields[K.alerte]);
     const upd = {};
     if (cur === S.retract) {
+      // « À facturer » seulement si : délai passé + pas remboursé + Statut Paiement exactement « Payé » (décision du 04/12/2026).
       if (statut === "Remboursé") upd[K.statut] = S.annule;
-      else if (statut === "Payé" && delaiPasse) upd[K.statut] = S.afacturer;
+      else if (statut === "Échec") { upd[K.statut] = S.annule; if (alerte !== A_SEPA_KO) upd[K.alerte] = A_SEPA_KO; }
+      else if (statut === "Payé" && delaiPasse) { upd[K.statut] = S.afacturer; if (alerte === A_SEPA) upd[K.alerte] = null; }
+      else if (statut === "Payé" && alerte === A_SEPA) upd[K.alerte] = null;
+      else if (statut === "Prélèvement en cours" && delaiPasse && alerte !== A_SEPA) upd[K.alerte] = A_SEPA;
     } else if (cur === S.afacturer && statut === "Remboursé") {
       // Pas encore facturé : un remboursement (forcément une rétractation, traitée tard) annule la commission.
       upd[K.statut] = S.annule;
