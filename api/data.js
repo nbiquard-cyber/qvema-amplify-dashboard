@@ -24,7 +24,9 @@ const BOOTCAMP_4X = [32250, 46666, 37250, 27250]; // mensualité plan 4x (322,50
 const AMPLIFY = [100000]; // Amplify Connect (1000€) - jamais compté dans le bootcamp
 
 // Libellés de promo saisis dans Airtable → promo du dashboard (l'option « PROMO 5 » a été renommée « WEBI 25/11/26 »).
-const PROMO_ALIAS = { "WEBI 25/11/26": "PROMO 5", [(process.env.P6_PROMO_ALIAS || "WEBI 02/12/26").trim()]: "PROMO 6" };
+const PROMO_ALIAS = { "WEBI 25/11/26": "PROMO 5", [(process.env.P6_PROMO_ALIAS || "WEBI 02/12/26").trim()]: "PROMO 6", [(process.env.P7_PROMO_ALIAS || "WEBI 09/12/26").trim()]: "PROMO 7" };
+// Promos où un prélèvement SEPA « en cours » compte déjà comme un inscrit / une vente (décision du 06/12/2026).
+const SEPA_EN_COURS_PROMOS = ["PROMO 5", "PROMO 6", "PROMO 7"];
 async function airtableAll(table, fields) {
   const out = [];
   let offset = null;
@@ -822,7 +824,9 @@ module.exports = async (req, res) => {
     const accueil = accueilRaw.filter((a) => !isTestInterne(a));
 
     // ----- Bootcamp (Clients) -----
-    const bcPaid = clients.filter((c) => norm(c.fields["Statut Paiement"]) === "Payé");
+    // Inscrits = « Payé », + « Prélèvement en cours » (SEPA pas encore encaissé) pour les promos 5, 6 et 7.
+    const isInscrit = (c) => { const st = norm(c.fields["Statut Paiement"]); return st === "Payé" || (st === "Prélèvement en cours" && SEPA_EN_COURS_PROMOS.includes(promoOf(c))); };
+    const bcPaid = clients.filter(isInscrit);
     // Nombre d'échéances d'un plan : 2x / 3x lus dans « Mode de paiement » ; sinon 4 (comportement historique 1x/4x inchangé).
     const nbEcheances = (c) => { const m = /^([23])x$/i.exec(norm(c.fields["Mode de paiement"])); return m ? Number(m[1]) : 4; };
 
@@ -1328,7 +1332,7 @@ module.exports = async (req, res) => {
     };
     const r2c = (x) => Math.round(x * 100) / 100;
     const canalScope = (all) => {
-      const paidL = all.filter((c) => norm(c.fields["Statut Paiement"]) === "Payé");
+      const paidL = all.filter(isInscrit);
       const refL = all.filter((c) => norm(c.fields["Statut Paiement"]) === "Remboursé");
       const keys = ["sales", "site", "autre", "nonAttribue", "attente"];
       const canaux = {};
@@ -1366,7 +1370,7 @@ module.exports = async (req, res) => {
     scopes["Toutes"].impayes = impayeScope(impayesAll);
     // Promos à toujours afficher même sans client payé (préparation du lancement) : l'onglet
     // existe dès maintenant dans Pilotage & Stats apprenants et se remplit à la 1ʳᵉ vente.
-    const ALWAYS_PROMOS = ["PROMO 4", "PROMO 5", "PROMO 6"];
+    const ALWAYS_PROMOS = ["PROMO 4", "PROMO 5", "PROMO 6", "PROMO 7"];
     const promoList = [...new Set([...bcPaid.map(promoOf), ...ALWAYS_PROMOS])];
     for (const p of promoList) {
       const list = bcPaid.filter((c) => promoOf(c) === p);
@@ -1377,7 +1381,7 @@ module.exports = async (req, res) => {
       scopes[p].ventes = canalScope(clients.filter((c) => promoOf(c) === p));
       // Promos 3 & 4 : genre + régions depuis Accueil Bootcamp (champs Clients non renseignés pour une promo récente ;
       // demoFromAccueil retombe sur les champs Clients si l'e-mail n'est pas dans Accueil).
-      if (["PROMO 3", "PROMO 4", "PROMO 5", "PROMO 6"].includes(p) && scopes[p].demographics) {
+      if (["PROMO 3", "PROMO 4", "PROMO 5", "PROMO 6", "PROMO 7"].includes(p) && scopes[p].demographics) {
         const dd = demoFromAccueil(list);
         scopes[p].demographics.genre = dd.genre;
         scopes[p].demographics.regions = dd.regions;
@@ -1418,9 +1422,9 @@ module.exports = async (req, res) => {
         nbRembourses: refunds.length,
         subsByStatus: bcSubsByStatus,
         prixUnitaire: 1490, // défaut (Promo 2/3/4)
-        prixByPromo: { "PROMO 1": 1290, "PROMO 2": 1490, "PROMO 3": 1490, "PROMO 4": 1490, "PROMO 5": 1490, "PROMO 6": Number(process.env.P6_PRIX) || 1490 },
+        prixByPromo: { "PROMO 1": 1290, "PROMO 2": 1490, "PROMO 3": 1490, "PROMO 4": 1490, "PROMO 5": 1490, "PROMO 6": Number(process.env.P6_PRIX) || 1490, "PROMO 7": Number(process.env.P7_PRIX) || 1490 },
         // Date du webinaire de lancement par promo (affichée sous « Inscrits payés » ; mêmes dates que l'onglet Acquisition).
-        webiByPromo: { "PROMO 1": "10/06/2026", "PROMO 2": "22/07/2026", "PROMO 5": "25/11/2026", "PROMO 6": process.env.P6_WEBI_DATE || "02/12/2026" },
+        webiByPromo: { "PROMO 1": "10/06/2026", "PROMO 2": "22/07/2026", "PROMO 5": "25/11/2026", "PROMO 6": process.env.P6_WEBI_DATE || "02/12/2026", "PROMO 7": process.env.P7_WEBI_DATE || "09/12/2026" },
       },
       amplify: {
         membresPayants: acPayants.length,

@@ -173,6 +173,21 @@ const P6_META = {
   accountNames: P3_META.accountNames,
 };
 
+// ---------- PROMO 7 = webi du 09/12/2026 (vue « Inscrits Webi 7 » : opt-ins du 03/12 au 10/12), option Clients « WEBI 09/12/26 ».
+// Décision du 06/12/2026 : l'acquisition P6 (dépense Meta, inscrits…) s'arrête le MERCREDI 02/12 INCLUS ; la P7 démarre le JEUDI 03/12.
+// Réglable dans Vercel : P7_WEBI_DATE, P7_PROMO_ALIAS, P7_WEBI_VIEW, P7_META_SINCE, P7_META_MATCH, P7_RDV_SINCE, P6_META_UNTIL.
+const P7_OPTIN_SINCE = process.env.P7_OPTIN_SINCE || "2026-12-03";
+const P7_META = {
+  liveDate: process.env.P7_WEBI_DATE || "09/12/2026",
+  // Mêmes campagnes que la P6 (« Décembre 2026 », puis « Janvier 2027 ») : partage P6/P7 par DATE (P6 ≤ 02/12, P7 ≥ 03/12).
+  match: envRe(process.env.P7_META_MATCH || "/Novembre\\s*2026|D[ée]cembre\\s*2026|Janvier\\s*2027/i", "Décembre 2026"),
+  matchLabel: process.env.P7_META_MATCH || "Novembre 2026, Décembre 2026 ou Janvier 2027",
+  includeIds: (process.env.P7_META_INCLUDE_IDS || "").split(",").map((s) => s.trim()).filter(Boolean),
+  rtgMatch: /RTG|retarget|remarketing/i,
+  aliases: envJson(process.env.P7_META_ALIASES),
+  accountNames: P3_META.accountNames,
+};
+
 // Airtable limite à 5 requêtes/s par base : avec 6 promos chargées en parallèle, des 429 faisaient tomber
 // silencieusement une vue d'inscrits à 0. On plafonne les appels simultanés et on relance sur 429 / 5xx.
 const AT_MAX = 4;
@@ -674,7 +689,28 @@ function buildPromo6() {
     webiFallback: `IS_AFTER({Created}, DATEADD('${P6_OPTIN_SINCE}', -1, 'days'))`,
     openText: process.env.P6_OPEN_TEXT || "opt-ins depuis le " + P6_OPTIN_SINCE.split("-").reverse().join("/"),
     since: process.env.P6_META_SINCE || P6_OPTIN_SINCE,
+    until: process.env.P6_META_UNTIL || "2026-12-02", // fin de la P6 (webi du 02/12 inclus) : la dépense à partir du 03/12 va à la P7
     meta: P6_META,
+    metaEnabled: !!CONFIG.metaToken,
+    metaOffNote: "Dépense Meta non branchée (META_ACCESS_TOKEN manquant)",
+  });
+}
+
+// PROMO 7 : même chemin que la P6. Clients {Promo} = 'PROMO 7' ou « WEBI 09/12/26 » (P7_PROMO_ALIAS).
+const P7_ALIAS = (process.env.P7_PROMO_ALIAS || "WEBI 09/12/26").trim();
+const P7_FILTER = P7_ALIAS ? `OR(TRIM(UPPER({Promo})) = 'PROMO 7', TRIM({Promo}) = '${P7_ALIAS.replace(/'/g, "\\'")}')` : `TRIM(UPPER({Promo})) = 'PROMO 7'`;
+function buildPromo7() {
+  const view = process.env.P7_WEBI_VIEW || "Inscrits Webi 7";
+  return buildPromoLive({
+    promoLabel: "PROMO 7",
+    promoFilter: P7_FILTER,
+    webiView: view,
+    webiLabel: view,
+    webiFallback: `IS_AFTER({Created}, DATEADD('${P7_OPTIN_SINCE}', -1, 'days'))`,
+    openText: process.env.P7_OPEN_TEXT || "opt-ins depuis le " + P7_OPTIN_SINCE.split("-").reverse().join("/"),
+    since: process.env.P7_META_SINCE || P7_OPTIN_SINCE,
+    until: process.env.P7_META_UNTIL || undefined,
+    meta: P7_META,
     metaEnabled: !!CONFIG.metaToken,
     metaOffNote: "Dépense Meta non branchée (META_ACCESS_TOKEN manquant)",
   });
@@ -715,6 +751,16 @@ const WEBI6_AC = P6_WS ? {
   snapshot: { at: null, inscrits: null, live: null, absents: null, replay: null, partisTot: null, clients: null },
 } : null;
 
+// PROMO 7 : tags WebinarJam Webi_*_09/12/26 (P7_WEBI_DATE).
+const P7_WD = (process.env.P7_WEBI_DATE || "09/12/2026").trim();
+const P7_WS = /^\d{2}\/\d{2}\/\d{4}$/.test(P7_WD) ? P7_WD.slice(0, 6) + P7_WD.slice(8) : null;
+const WEBI7_AC = P7_WS ? {
+  date: P7_WD, search: P7_WS,
+  tags: { inscrits: "Webi_Inscrit_" + P7_WS, live: "Webi_Attend_Live_" + P7_WS, absents: "Webi_Missed_Live_" + P7_WS,
+          replay: "Webi_Attend_Replay_" + P7_WS, partisTot: "Webi_Left_Early_" + P7_WS, clients: "Client_Bootcamp_Webi_" + P7_WS },
+  snapshot: { at: null, inscrits: null, live: null, absents: null, replay: null, partisTot: null, clients: null },
+} : null;
+
 // ---------- RDV sales (Calendly, équipe « Admission QVEMA ») — PROMO 5 uniquement ----------
 // LIVE si CALENDLY_TOKEN (Personal Access Token Calendly) est défini dans Vercel ; sinon dernier relevé connu.
 // Types d'événement : « Entretien d'admission – Bootcamp QVEMA » (note « Webi » = réservé après la conférence,
@@ -728,7 +774,11 @@ const RDV5 = {
   snapshot: { at: "2026-11-25T22:45:00+01:00", rdv: 16, annules: 0, passes: 0, aVenir: 16, parSource: { Webi: 16, Setting: 0 }, parSales: {
     "Sacha AUDBERT": 5, "Alycia CIOLY": 3, "Ophélie GERMAIN": 2, "Julien JENNY": 2, "Anthony GROSVALET": 1, "Maxime DONNE": 1, "Valentin JAZOULI": 1, "Clément SOUM": 0 } },
 };
-const RDV6 = P6_RDV_SINCE ? { ...RDV5, since: P6_RDV_SINCE, bookedBefore: null, bookedFrom: P6_RDV_SINCE, labels: ["PROMO 6", ...(P6_ALIAS ? [P6_ALIAS] : [])],
+// RDV réservés après le début du webi P7 (09/12 20h Paris) = P7 ; avant = P6 (même s'ils ont lieu après).
+const P7_RDV_SINCE = (process.env.P7_RDV_SINCE || "2026-12-09T19:00:00Z").trim();
+const RDV6 = P6_RDV_SINCE ? { ...RDV5, since: P6_RDV_SINCE, bookedBefore: P7_RDV_SINCE || null, bookedFrom: P6_RDV_SINCE, labels: ["PROMO 6", ...(P6_ALIAS ? [P6_ALIAS] : [])],
+  snapshot: { at: null, rdv: 0, annules: 0, passes: 0, aVenir: 0, parSource: { Webi: 0, Setting: 0 }, parSales: {} } } : null;
+const RDV7 = P7_RDV_SINCE ? { ...RDV5, since: P7_RDV_SINCE, bookedBefore: null, bookedFrom: P7_RDV_SINCE, labels: ["PROMO 7", ...(P7_ALIAS ? [P7_ALIAS] : [])],
   snapshot: { at: null, rdv: 0, annules: 0, passes: 0, aVenir: 0, parSource: { Webi: 0, Setting: 0 }, parSales: {} } } : null;
 let _calInv = {}; // uri d'événement -> { emails, at } (les invités ne changent pas : cache 30 min)
 async function calGet(url, token) {
@@ -959,21 +1009,26 @@ module.exports = async (req, res) => {
   try {
     if (!_cache.data || Date.now() - _cache.at > _TTL) {
       if (!_inflight) _inflight = (async () => {
-        const [p2, p3, p4, p5, w5, r5, p6, w6, r6] = await Promise.all([buildPromo2(), buildPromo3(), buildPromo4(), buildPromo5(), fetchWebiPresence(WEBI5_AC),
+        const [p2, p3, p4, p5, w5, r5, p6, w6, r6, p7, w7, r7] = await Promise.all([buildPromo2(), buildPromo3(), buildPromo4(), buildPromo5(), fetchWebiPresence(WEBI5_AC),
           fetchRdvSales(RDV5, `OR(TRIM(UPPER({Promo})) = 'PROMO 5', TRIM({Promo}) = 'WEBI 25/11/26')`),
           buildPromo6().catch((e) => ({ promoLabel: "PROMO 6", error: String(e.message || e), kpis: {}, channels: [], campaigns: [], organique: [], creas: [], byDay: [], notes: ["Promo 6 indisponible : " + String(e.message || e)] })),
           WEBI6_AC ? fetchWebiPresence(WEBI6_AC) : null,
-          RDV6 ? fetchRdvSales(RDV6, P6_FILTER) : null]);
+          RDV6 ? fetchRdvSales(RDV6, P6_FILTER) : null,
+          buildPromo7().catch((e) => ({ promoLabel: "PROMO 7", error: String(e.message || e), kpis: {}, channels: [], campaigns: [], organique: [], creas: [], byDay: [], notes: ["Promo 7 indisponible : " + String(e.message || e)] })),
+          WEBI7_AC ? fetchWebiPresence(WEBI7_AC) : null,
+          RDV7 ? fetchRdvSales(RDV7, P7_FILTER) : null]);
         p5.webi = { date: WEBI5_AC.date, ...w5 };
         p5.rdv = r5;
         if (w6) p6.webi = { date: WEBI6_AC.date, ...w6 };
         if (r6) p6.rdv = r6;
-        attachRdvToCreas(p5, r5); attachRdvToCreas(p6, r6);
+        if (w7) p7.webi = { date: WEBI7_AC.date, ...w7 };
+        if (r7) p7.rdv = r7;
+        attachRdvToCreas(p5, r5); attachRdvToCreas(p6, r6); attachRdvToCreas(p7, r7);
         return {
           generatedAt: new Date().toISOString(),
           colors: COLORS,
-          promoOrder: ["PROMO 1", "PROMO 2", "PROMO 3", "PROMO 4", "PROMO 5", "PROMO 6"],
-          scopes: { "PROMO 1": promo1Scope(), "PROMO 2": p2, "PROMO 3": p3, "PROMO 4": p4, "PROMO 5": p5, "PROMO 6": p6 },
+          promoOrder: ["PROMO 1", "PROMO 2", "PROMO 3", "PROMO 4", "PROMO 5", "PROMO 6", "PROMO 7"],
+          scopes: { "PROMO 1": promo1Scope(), "PROMO 2": p2, "PROMO 3": p3, "PROMO 4": p4, "PROMO 5": p5, "PROMO 6": p6, "PROMO 7": p7 },
         };
       })().finally(() => { _inflight = null; });
       const data = await _inflight;
@@ -993,4 +1048,4 @@ module.exports = async (req, res) => {
 };
 
 // Export pour tests hors-ligne (p3-selftest) : n'altère pas le handler Vercel.
-module.exports._test = { buildPromo3, buildPromo4, buildPromo5, buildPromo6, buildPromo2, promo1Scope };
+module.exports._test = { buildPromo3, buildPromo4, buildPromo5, buildPromo6, buildPromo7, buildPromo2, promo1Scope };
