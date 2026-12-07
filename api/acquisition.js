@@ -535,7 +535,8 @@ async function buildPromoLive(cfg) {
   // ---- Détail par juré / créa : dépense Meta niveau publicité (même périmètre de campagnes) × inscrits UTM content.
   //      Juré = texte avant le 1er « - » du nom de pub (« Marc - Mais vous avez peur » → Marc).
   // Juré seulement si le nom a la forme « Prénom - accroche » (préfixe de 1 à 2 mots) ; sinon pub sans juré (affichée à plat).
-  const jureOf = (n) => { const p = clean(n).split(/\s+-\s*|\s*-\s+/); // « Michèle -accroche » (sans espace après le tiret) = même juré if (p.length < 2) return null; const j = p[0].trim();
+  // Juré : « Prénom - accroche » ou « Prénom -accroche » (tiret sans espace d'un côté) ; « Jean-Marc » (sans espace) n'est pas coupé.
+  const jureOf = (n) => { const p = clean(n).split(/\s+-\s*|\s*-\s+/); if (p.length < 2) return null; const j = p[0].trim();
     return j && j.split(/\s+/).length <= 2 ? j.charAt(0).toUpperCase() + j.slice(1) : null; };
   const adKey = (n) => norm2(n).replace(/\s*-\s*copie(\s*\d+)?$/i, ""); // « … - Copie » = même pub dupliquée
   const adMap = {}, adById = {};
