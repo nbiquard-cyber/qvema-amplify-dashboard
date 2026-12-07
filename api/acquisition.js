@@ -810,7 +810,7 @@ async function fetchRdvSales(cfg, promoFilter) {
       try {
         const j = await calGet(e.uri + "/invitees?count=100", token);
         const list = (j.collection || []).filter((x) => x.status !== "canceled")
-          .map((x) => ({ email: String(x.email || "").trim().toLowerCase(), name: String(x.name || "").trim(), booked: Date.parse(x.created_at) || Date.parse(e.created_at) || now }))
+          .map((x) => ({ email: String(x.email || "").trim().toLowerCase(), name: String(x.name || "").trim(), booked: Date.parse(x.created_at) || Date.parse(e.created_at) || now, noShow: !!x.no_show }))
           .filter((x) => x.email);
         _calInv[e.uri] = { inv: list, at: now };
       } catch (_) { _calInv[e.uri] = { inv: [], at: now - 1700000 }; }
@@ -844,7 +844,15 @@ async function fetchRdvSales(cfg, promoFilter) {
     // Un rdv pris par quelqu'un qui avait DÉJÀ payé n'est pas un rdv de vente : il sort de tous les compteurs.
     const dejaClient = (e) => ((_calInv[e.uri] || {}).inv || []).some((x) => { const p = payOf(x); return p && p.at && p.at <= x.booked; });
     const exclus = actifsAll.filter(dejaClient);
-    const actifs = actifsAll.filter((e) => !dejaClient(e)), annules = mine.filter((e) => e.status === "canceled" && !isTest(e));
+    // Une personne = un rdv : si quelqu'un a réservé plusieurs créneaux (re-réservation sans annuler l'ancien), on garde le plus récent.
+    const parPersonne = new Map();
+    for (const e of actifsAll.filter((e) => !dejaClient(e))) {
+      const k = (((_calInv[e.uri] || {}).inv || [])[0] || {}).email || e.uri;
+      const prev = parPersonne.get(k);
+      if (!prev || Date.parse(e.start_time) > Date.parse(prev.start_time)) parPersonne.set(k, e);
+    }
+    const doublons = actifsAll.filter((e) => !dejaClient(e)).length - parPersonne.size;
+    const actifs = [...parPersonne.values()], annules = mine.filter((e) => e.status === "canceled" && !isTest(e));
     const parSource = { Webi: 0, Setting: 0 }, parSales = {};
     for (const e of actifs) {
       parSource[typeOf(e)] = (parSource[typeOf(e)] || 0) + 1;
@@ -861,8 +869,11 @@ async function fetchRdvSales(cfg, promoFilter) {
         if (!p.p5) horsWebi.push(x.email); // vente rattachée par le rdv, fiche Clients encore en « HORS WEBI »
       }
     }
-    const passes = actifs.filter((e) => Date.parse(e.end_time) < now).length;
-    const rdvOut = { source: "live", at: new Date().toISOString(), rdv: actifs.length, annules: annules.length, passes, aVenir: actifs.length - passes,
+    // Passé = heure du rdv dépassée ; « absent » = invité marqué no-show dans Calendly par le sales (non compté comme réalisé).
+    const noShow = (e) => ((_calInv[e.uri] || {}).inv || []).some((x) => x.noShow);
+    const passesAll = actifs.filter((e) => Date.parse(e.end_time) < now);
+    const absents = passesAll.filter(noShow).length, passes = passesAll.length - absents;
+    const rdvOut = { source: "live", at: new Date().toISOString(), rdv: actifs.length, annules: annules.length, passes, absents, doublons, aVenir: actifs.length - passesAll.length,
       parSource, parSales, emailsRdv: emails.size, dejaClients: exclus.length, ventesApresRdv, ventesHorsWebi: horsWebi.length, horsWebiEmails: horsWebi,
       conversion: passes ? Math.round((ventesApresRdv / passes) * 1000) / 10 : null };
     Object.defineProperty(rdvOut, "_emails", { value: [...emails], enumerable: false }); // personnes ayant un rdv actif (non sérialisé)
