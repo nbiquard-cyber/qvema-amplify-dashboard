@@ -2437,7 +2437,7 @@ if(AUTH && AUTH.token){
         +kk('RDV pris',NUM(R.rdv),pc2(R.rdv,liveN)+' des présents · '+pc2(R.rdv,insN)+' des inscrits','var(--sales)')
         +kk('Passés / à venir',NUM(R.passes||0)+' / '+NUM(R.aVenir||0),R.absents?NUM(R.absents)+' absent'+(R.absents>1?'s':'')+' (no-show) en plus':'selon l\'heure du rdv','var(--accent2)')
         +kk('Annulés',NUM(R.annules||0),'hors tests','var(--red)')
-        +kk('Ventes après RDV',R.ventesApresRdv==null?'—':NUM(R.ventesApresRdv),R.ventesApresRdv==null?'branchement Calendly requis':'achat '+(s.promoLabel||'PROMO 5')+' après la prise de rdv','var(--green)')
+        +kk('Ventes après RDV',R.ventesApresRdv==null?'—':NUM(R.ventesApresRdv),R.ventesApresRdv==null?'branchement Calendly requis':'payé via le lien closers après le rdv','var(--green)')
         +kk('Taux de conversion',R.conversion==null?'—':String(R.conversion).replace('.',',')+' %',R.conversion==null?(R.passes?'':'aucun rdv réalisé pour l\'instant'):'ventes ÷ rdv réalisés','var(--purple)')
         +'</div>'
         +'<div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px;font-size:12.5px"><span style="color:var(--muted)">Source :</span>'

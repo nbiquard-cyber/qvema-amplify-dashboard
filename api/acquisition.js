@@ -819,7 +819,7 @@ async function fetchRdvSales(cfg, promoFilter) {
     const promoOf = (c) => String(c.fields["Promo"] || "").trim().toUpperCase();
     const labels = (cfg.labels || []).map((x) => String(x).trim().toUpperCase());
     const isP5 = (c) => labels.includes(promoOf(c)); // « P5 » = promo suivie par ce bloc RDV (cfg.labels)
-    const clients = await airtableAll(T.clients, ["Email", "Email paiement", "Email opt-in", "Prénom", "Nom", "Statut Paiement", "Date Paiement", "Promo"]).catch(() => []);
+    const clients = await airtableAll(T.clients, ["Email", "Email paiement", "Email opt-in", "Prénom", "Nom", "Statut Paiement", "Date Paiement", "Promo", "Canal de vente"]).catch(() => []);
     const paidAt = new Map(); // email -> { at, p5 }
     // Rdv pris avec un e-mail inconnu des fiches Clients : rattachement par prénom + nom (Calendly) si un seul client porte ce nom.
     const nk = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]+/g, " ").trim().split(" ").filter(Boolean).sort().join(" ");
@@ -836,8 +836,10 @@ async function fetchRdvSales(cfg, promoFilter) {
         // « HORS WEBI » / vide : Make n'a pas reconnu l'inscrit (paiement avec un autre e-mail que l'opt-in) ;
         // s'il a pris un rdv dans la fenêtre de cette promo avant de payer, c'est bien une vente de cette promo.
         const hors = !promoOf(c) || promoOf(c) === "HORS WEBI";
-        if (!prev || at < prev.at) paidAt.set(m, { at, p5: isP5(c) || (prev && prev.p5), hors: hors || (prev && prev.hors), rec: c.id });
-        else { if (isP5(c)) prev.p5 = true; if (hors) prev.hors = true; }
+        // Payé via le lien des closers (champ « Canal de vente » rempli par Make) : seule condition pour une « vente après RDV ».
+        const closer = String(c.fields["Canal de vente"] || "").trim() === "Closers";
+        if (!prev || at < prev.at) paidAt.set(m, { at, p5: isP5(c) || (prev && prev.p5), hors: hors || (prev && prev.hors), closer: closer || (prev && prev.closer), rec: closer ? c.id : (prev && prev.closer ? prev.rec : c.id) });
+        else { if (isP5(c)) prev.p5 = true; if (hors) prev.hors = true; if (closer) { prev.closer = true; prev.rec = c.id; } }
       }
     }
     const payOf = (x) => paidAt.get(x.email) || (() => { const m = byName.get(nk(x.name)); return m ? paidAt.get(m) : null; })();
@@ -859,12 +861,13 @@ async function fetchRdvSales(cfg, promoFilter) {
       const host = ((e.event_memberships || [])[0] || {}).user_name || "?";
       parSales[host] = (parSales[host] || 0) + 1;
     }
-    // Vente après RDV = acheteur PROMO 5 dont le paiement est POSTÉRIEUR à sa réservation.
+    // Vente après RDV = acheteur de la promo, payé via le LIEN DES CLOSERS (Canal de vente = Closers), après sa réservation.
+    // Un achat sur le site (même après la prise de rdv) n'est pas une vente closer (décision user 10/12/2026).
     const emails = new Set(); let ventesApresRdv = 0; const vus = new Set(); const horsWebi = [];
     for (const e of actifs) for (const x of (_calInv[e.uri] || {}).inv || []) {
       emails.add(x.email);
       const p = payOf(x);
-      if (p && (p.p5 || p.hors) && p.at > x.booked && !vus.has(p.rec)) {
+      if (p && p.closer && (p.p5 || p.hors) && p.at > x.booked && !vus.has(p.rec)) {
         vus.add(p.rec); ventesApresRdv++;
         if (!p.p5) horsWebi.push(x.email); // vente rattachée par le rdv, fiche Clients encore en « HORS WEBI »
       }
