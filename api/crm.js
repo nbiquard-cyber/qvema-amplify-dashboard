@@ -26,7 +26,12 @@ async function airtableAll(table, fields) {
     url.searchParams.set("pageSize", "100");
     (fields || []).forEach((f) => url.searchParams.append("fields[]", f));
     if (offset) url.searchParams.set("offset", offset);
-    const r = await fetch(url, { headers: { Authorization: "Bearer " + CONFIG.token } });
+    let r;
+    for (let i = 0; ; i++) { // 429 (limite 5 req/s par base) / 5xx : on réessaie avec un délai croissant
+      r = await fetch(url, { headers: { Authorization: "Bearer " + CONFIG.token } });
+      if ((r.status === 429 || r.status >= 500) && i < 6) { await new Promise((ok) => setTimeout(ok, Math.min(8000, 600 * 2 ** i))); continue; }
+      break;
+    }
     if (!r.ok) throw new Error("airtable_" + table + "_" + r.status);
     const j = await r.json();
     out.push(...(j.records || []));

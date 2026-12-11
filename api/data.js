@@ -27,6 +27,28 @@ const AMPLIFY = [100000]; // Amplify Connect (1000€) - jamais compté dans le 
 const PROMO_ALIAS = { "WEBI 25/11/26": "PROMO 5", [(process.env.P6_PROMO_ALIAS || "WEBI 02/12/26").trim()]: "PROMO 6", [(process.env.P7_PROMO_ALIAS || "WEBI 09/12/26").trim()]: "PROMO 7" };
 // Promos où un prélèvement SEPA « en cours » compte déjà comme un inscrit / une vente (décision du 06/12/2026).
 const SEPA_EN_COURS_PROMOS = ["PROMO 5", "PROMO 6", "PROMO 7"];
+// Airtable limite à 5 requêtes/s par base : le Pilotage charge plusieurs tables en parallèle (et d'autres
+// onglets/jobs tapent la même base), d'où des 429 « RATE_LIMIT_REACHED » qui faisaient échouer toute la page.
+// On plafonne les appels simultanés et on relance sur 429 / 5xx avec un délai croissant.
+const AT_MAX = 4;
+let _atActive = 0;
+const _atQueue = [];
+const _atSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function atFetch(url, init) {
+  if (_atActive >= AT_MAX) await new Promise((r) => _atQueue.push(r));
+  _atActive++;
+  try {
+    for (let i = 0; ; i++) {
+      const r = await fetch(url, init);
+      if ((r.status === 429 || r.status >= 500) && i < 6) { await _atSleep(Math.min(8000, 600 * 2 ** i)); continue; }
+      return r;
+    }
+  } finally {
+    _atActive--;
+    const next = _atQueue.shift();
+    if (next) next();
+  }
+}
 async function airtableAll(table, fields) {
   const out = [];
   let offset = null;
@@ -35,7 +57,7 @@ async function airtableAll(table, fields) {
     url.searchParams.set("pageSize", "100");
     if (fields) fields.forEach((f) => url.searchParams.append("fields[]", f));
     if (offset) url.searchParams.set("offset", offset);
-    const r = await fetch(url, {
+    const r = await atFetch(url, {
       headers: { Authorization: `Bearer ${CONFIG.airtableToken}` },
     });
     if (!r.ok) throw new Error(`Airtable ${table} ${r.status}: ${await r.text()}`);
